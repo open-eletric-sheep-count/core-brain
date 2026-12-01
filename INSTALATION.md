@@ -114,6 +114,56 @@ environment values when applicable. Restart OpenCode and verify with
 recall continues to use the plugin's `core_memory`. The Codex adapter registers
 its own `core_memory` MCP and does not install this administration surface.
 
+### 3.2 The scheduler (optional) — dreams while the machine rests
+
+`core_memory` is a **first-class tool**: the agent calls it directly, like `read` or `bash`. Nothing
+to install for it — the plugin registers it (`options: { codemode: false }`). It pays its schema in
+every request instead of making the model write JavaScript.
+
+The `crontab` plugin ships **disabled** (`"enabled": false`). To let a store dream on its own, three
+things must be true:
+
+1. the dream master switch is on — `"dreams": true` in `~/.config/core-brain/config.json`
+   (see the README, "The dream switch"); otherwise every pass is refused at the first call;
+2. the scheduler is on and has a schedule;
+3. the machine actually rests — `minIdleHours` is measured from the USER's own sessions only.
+
+```jsonc
+// ~/.config/opencode/plugins/crontab/config.json
+{
+  "enabled": true,
+  "tickSeconds": 30,
+  "schedulerPrefixes": ["dream-", "session-", "crontab:"],
+  "schedules": [
+    {
+      "id": "dream",
+      "everyMinutes": 60,
+      "enabled": true,
+      "minIdleHours": 4,
+      "agent": "ORACLE",
+      "title": "dream-{timestamp}",
+      "prompt": "Load the skill `dream` with the skill tool and follow it. The machine has been idle for {idleHours} hours. If that is below 4, do nothing and end. Do not touch anything else."
+    }
+  ]
+}
+```
+
+- **`agent` is mandatory here.** A session created through the API carries no `agent` unless it is
+  sent, and `core_memory` resolves the caller from the session record: without this field every call
+  is refused with `could not resolve the running agent` (measured 2026-11-27: a pass ran eight minutes
+  and wrote nothing).
+- **`minIdleHours`** — a pass that would fire earlier creates **no session**; it records the attempt
+  and is re-checked on the next tick.
+- **`schedulerPrefixes`** — the titles that mark a session as the scheduler's own. They are excluded
+  from the idle measurement (a dream session must not reset the clock it was triggered by).
+- **A finished session is removed.** Every session the scheduler creates is deleted once it finishes
+  (idle, nothing running after it, 30 min of grace); one line per pass is written first to
+  `~/.local/state/opencode/crontab/sessions.log` — title, id, duration, outcome, error count, the
+  error itself and whether the delete worked. That log is the only record left, so read it when a
+  pass looks silent.
+- **Nothing is a hard requirement:** with the scheduler off, the dream still runs on demand
+  (`dream.sh now`).
+
 ## 4. Install Codex
 
 ### 4.1 File injection and complete suite

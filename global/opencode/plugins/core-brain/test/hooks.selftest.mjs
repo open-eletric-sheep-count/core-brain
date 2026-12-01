@@ -602,15 +602,15 @@ await scenario(
 );
 
 // ===========================================================================
-// S1 — a memory has a shape: 600 characters, and going over is REFUSED with the
-// number, never truncated (USER, 2026-11-19). Driven here because this suite
+// S1 — a memory has a shape: 650 characters (the `memoryMaxChars` default), and going over is
+// REFUSED with the number, never truncated (USER, 2026-11-19). Driven here because this suite
 // already calls the plugin's own tool. The quality gate behind it is a stub that
 // accepts everything (`store.memoryIsAcceptable`) — Laya's verdict plugs there.
 // ===========================================================================
 
 await scenario(
   "S1",
-  "store refuses a memory longer than 600 characters and names the cut",
+  "store refuses a memory longer than 650 characters and names the cut",
   async () => {
     const s = session("CBA_INJ1");
     const long = `x`.repeat(700);
@@ -622,17 +622,17 @@ await scenario(
     }
     assert(refusal !== "", "a 700-character memory must be refused");
     assert(
-      refusal.includes("limit is 600"),
+      refusal.includes("limit is 650"),
       `the refusal must name the limit: ${refusal}`,
     );
     assert(
-      refusal.includes("cut at least 100"),
+      refusal.includes("cut at least 50"),
       `the refusal must say how much to cut: ${refusal}`,
     );
-    const short = await callTool(s, { op: "store", text: `x`.repeat(600) });
+    const short = await callTool(s, { op: "store", text: `x`.repeat(650) });
     assert(
       typeof short.id === "string" && short.id.length > 0,
-      "600 characters exactly must be accepted",
+      "650 characters exactly must be accepted",
     );
   },
 );

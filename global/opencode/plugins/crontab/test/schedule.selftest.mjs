@@ -10,6 +10,11 @@
 //   7. session titles are standardised (`session-YYYYMMDD-HHMM`);
 //   8. idle ignores the scheduler's own sessions (a dream session must not reset the clock);
 //   9. `{idleHours}` and `{timestamp}` are substituted in the prompt.
+//  10. `minIdleHours` is parsed and a bad value is dropped, never guessed;
+//  11. retention only elects the scheduler's own sessions, and only past the window;
+//  12. `agent` is parsed (trimmed) and a blank one is dropped;
+//  13. a session counts as finished only when its last turn ended and nothing ran after it;
+//  14. only the scheduler's own finished sessions are reaped, and the log line keeps the error.
 
 import {
   parseConfig,
@@ -19,6 +24,10 @@ import {
   isSchedulerSession,
   idleHours,
   fillPrompt,
+  staleSessions,
+  isFinished,
+  finishedSessions,
+  passLine,
 } from "../index.ts";
 
 let failures = 0;
@@ -100,6 +109,66 @@ check("isSchedulerSession matches the prefixes",
 // 9. placeholders
 const filled = fillPrompt("idle {idleHours} h at {timestamp}", { idleHours: 4.37, timestamp: "20261118-1632" });
 check("placeholders substituted", filled === "idle 4.3 h at 20261118-1632", filled);
+
+// 10. minIdleHours
+const gated = parseConfig({ enabled: true, schedules: [schedule({ minIdleHours: 4 })] });
+check("minIdleHours is parsed", gated.schedules?.[0]?.minIdleHours === 4, String(gated.schedules?.[0]?.minIdleHours));
+const badGate = parseConfig({ enabled: true, schedules: [schedule({ minIdleHours: -2 })] });
+check("a negative minIdleHours is dropped", badGate.schedules?.[0]?.minIdleHours === undefined, String(badGate.schedules?.[0]?.minIdleHours));
+const noGate = parseConfig({ enabled: true, schedules: [schedule()] });
+check("no minIdleHours means no gate", noGate.schedules?.[0]?.minIdleHours === undefined, "gate invented");
+
+// 12. agent
+const withAgent = parseConfig({ enabled: true, schedules: [schedule({ agent: " ORACLE " })] });
+check("agent is parsed and trimmed", withAgent.schedules?.[0]?.agent === "ORACLE", String(withAgent.schedules?.[0]?.agent));
+const noAgent = parseConfig({ enabled: true, schedules: [schedule({ agent: "   " })] });
+check("a blank agent is dropped", noAgent.schedules?.[0]?.agent === undefined, String(noAgent.schedules?.[0]?.agent));
+check("no agent means no agent key", parseConfig({ enabled: true, schedules: [schedule()] }).schedules?.[0]?.agent === undefined, "agent invented");
+
+// 11. retention
+const retention = parseConfig({ enabled: true, sessionRetentionDays: 7, schedules: [] });
+check("sessionRetentionDays is parsed", retention.sessionRetentionDays === 7, String(retention.sessionRetentionDays));
+check("retention defaults to off", parseConfig({ enabled: true, schedules: [] }).sessionRetentionDays === 0, "not zero");
+const day = 86_400_000;
+const eightDaysAgo = base - 8 * day;
+const candidates = [
+  { id: "ses_old_dream", title: "dream-20261117-0300", time: { updated: eightDaysAgo } }, // stale, scheduler's
+  { id: "ses_new_dream", title: "dream-20261118-1500", time: { updated: base - 3_600_000 } }, // fresh
+  { id: "ses_old_user", title: "My session", time: { updated: eightDaysAgo } }, // never the USER's
+  { id: "ses_old_session", title: "session-20261117-0300", time: { updated: eightDaysAgo } }, // stale, scheduler's
+  { title: "dream-without-id", time: { updated: eightDaysAgo } }, // no id, cannot be deleted
+];
+const stale = staleSessions(candidates, ["dream-", "session-"], 7, base);
+check("retention elects only the scheduler's own stale sessions",
+  stale.length === 2 && stale.includes("ses_old_dream") && stale.includes("ses_old_session"),
+  JSON.stringify(stale));
+check("retention off deletes nothing", staleSessions(candidates, ["dream-", "session-"], 0, base).length === 0, "deleted while off");
+
+// 13. finished
+const grace = 60_000;
+check("no idle means still running", isFinished({ time: { busy: base } }, base, grace) === false, "running session counted as finished");
+check("busy newer than idle means still running",
+  isFinished({ time: { idle: base - 5_000, busy: base - 1_000 } }, base, grace) === false, "busy session counted as finished");
+check("idle just now is not finished yet",
+  isFinished({ time: { idle: base - 10_000 } }, base, grace) === false, "grace window ignored");
+check("idle past the grace is finished",
+  isFinished({ time: { idle: base - 120_000, busy: base - 300_000 } }, base, grace) === true, "finished session missed");
+
+// 14. reaping
+const rows = [
+  { id: "ses_dream_done", title: "dream-20261128-0700", outcome: "succeeded", time: { created: base - 600_000, idle: base - 120_000, busy: base - 180_000 } },
+  { id: "ses_dream_live", title: "dream-20261128-0900", time: { created: base - 60_000, idle: base - 30_000, busy: base - 5_000 } },
+  { id: "ses_user", title: "Minha sessão", time: { idle: base - 600_000 } },
+];
+const reaped = finishedSessions(rows, ["dream-", "session-"], base, grace);
+check("only the scheduler's finished sessions are reaped",
+  reaped.length === 1 && reaped[0].id === "ses_dream_done", JSON.stringify(reaped.map((row) => row.id)));
+const line = passLine(rows[0], { errors: ["ERROR: core-brain could not resolve the running agent"], lastText: "" }, true, base);
+check("the log line keeps the error and the delete outcome",
+  line.includes("ses_dream_done") && line.includes("errors=1") && line.includes("deleted=yes") && line.includes("could not resolve"),
+  line);
+check("a clean pass logs its last words", passLine(rows[0], { errors: [], lastText: "nada para sonhar esta noite" }, false, base).includes("nada para sonhar"),
+  "last text lost");
 
 console.log(failures === 0 ? "CRONTAB OK" : `CRONTAB FAILED (${failures})`);
 process.exitCode = failures === 0 ? 0 : 1;

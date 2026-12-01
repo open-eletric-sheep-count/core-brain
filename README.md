@@ -169,6 +169,9 @@ unions of the whole night, and every pass also ages the whole base by one point.
 - **`"dreams": true`** — the feature is on, still bounded by `dreamPerDay` (default 1),
   `dreamIdleHours` (default 4) and `dreamEpisodesPerPass`.
 
+**How to make it run by itself:** the `crontab` plugin — `INSTALATION.md` §3.2. On demand, without a
+scheduler: `dream.sh now`.
+
 The community default in this repository is `false`; the taulukko install overrides it to `true` in
 its own copy of `plugins/core-brain/config.json`.
 

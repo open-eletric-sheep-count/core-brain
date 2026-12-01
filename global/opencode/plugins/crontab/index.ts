@@ -12,6 +12,19 @@
 //
 // What it never does: write memory, touch the store, or run anything while disabled. The default is
 // OFF — enabling is an explicit edit of `config.json`.
+//
+// v3 (2026-11-25, USER): the sessions it creates no longer pile up.
+//   - `minIdleHours` on a schedule: a pass that would only answer "too early" creates NO session;
+//   - `sessionRetentionDays` at the top: the scheduler's own sessions older than the window are
+//     deleted through `DELETE /api/session/{id}` (measured: 204, and the session is gone). Off by
+//     default — the transcript is the record of what a pass judged.
+//
+// v4 (2026-11-28, USER): a session the scheduler created does not survive its own pass.
+//   - as soon as it finishes (last turn ended, nothing running after it), its outcome is written to
+//     `sessions.log` — errors included — and the session is deleted, whether the pass worked or not;
+//   - always on, in the plugin: this is the community default, not an install-specific switch. The
+//     transcript was never the record; the log is. Retention stays as the backstop for a session
+//     that never finishes.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -28,6 +41,18 @@ export interface Schedule {
   enabled?: boolean;
   /** Session title; the default template is `session-{timestamp}`. */
   title?: string;
+  /**
+   * Agent the session is created with. Without it the session record carries no `agent`, and any
+   * plugin that resolves the caller by the session record (core-brain does) cannot identify it —
+   * measured 2026-11-27: the dream was refused with "could not resolve the running agent".
+   */
+  agent?: string;
+  /**
+   * Do not fire before the machine has rested this many hours. Absent/0 = no gate.
+   * A gated pass still records the attempt, so it is re-evaluated on the next interval — not on
+   * every tick — and no session is created for a pass that would only say "too early".
+   */
+  minIdleHours?: number;
 }
 
 export interface CrontabConfig {
@@ -37,12 +62,27 @@ export interface CrontabConfig {
   tickSeconds?: number;
   /** Title prefixes that mark a session as the scheduler's own (excluded from idle). */
   schedulerPrefixes?: string[];
+  /**
+   * Delete the scheduler's own sessions once they are older than this many days.
+   * Absent/0 = never delete. The transcript is the only record of what a pass did, so the default
+   * keeps everything; retention is an explicit choice of the install (USER, 2026-11-25).
+   */
+  sessionRetentionDays?: number;
   schedules?: Schedule[];
 }
 
 const CONFIG_FILE = "config.json";
 const STATE_DIR = path.join(os.homedir(), ".local", "state", "opencode", "crontab");
 const STATE_FILE = path.join(STATE_DIR, "state.json");
+/** One line per finished pass — the record that survives the session being deleted. */
+const SESSIONS_LOG = path.join(STATE_DIR, "sessions.log");
+/**
+ * How long a session must stay idle before it is removed. It is NOT a limit on the pass: while the
+ * agent works, `time.busy` keeps moving past `time.idle`, so a session running for 5 minutes or 5
+ * hours is never a candidate. The window only starts counting after the last turn ended — 30 min of
+ * margin so a pass that pauses between turns (a background synthesis, a slow tool) is never cut.
+ */
+const FINISHED_GRACE_MS = 30 * 60_000;
 const SERVICE_FILE = process.env.OPENCODE_SERVICE_FILE
   ?? path.join(os.homedir(), ".local", "state", "opencode", "service.json");
 const LOG = "[crontab]";
@@ -89,11 +129,104 @@ export function idleHours(
   return Math.max(0, (now - latest) / 3_600_000);
 }
 
+/**
+ * The scheduler's own sessions that are older than the retention window.
+ *
+ * Pure on purpose: retention decides what disappears from the USER's list, so the rule is tested
+ * without an API call. Only sessions the scheduler named itself are candidates — a session of the
+ * USER is never touched, however old it is.
+ */
+export function staleSessions(
+  sessions: Array<{ id?: string; title?: string; time?: { updated?: number } }>,
+  prefixes: string[],
+  retentionDays: number,
+  now: number,
+): string[] {
+  if (!(retentionDays > 0)) return [];
+  const cutoff = now - retentionDays * 86_400_000;
+  const stale: string[] = [];
+  for (const session of sessions) {
+    const id = String(session.id ?? "");
+    if (id === "") continue;
+    if (!isSchedulerSession(String(session.title ?? ""), prefixes)) continue;
+    const updated = Number(session.time?.updated ?? 0);
+    if (!Number.isFinite(updated) || updated <= 0) continue;
+    if (updated < cutoff) stale.push(id);
+  }
+  return stale;
+}
+
 /** Substitutes the placeholders the prompt may carry. */
 export function fillPrompt(prompt: string, values: { idleHours: number; timestamp: string }): string {
   return prompt
     .replaceAll("{idleHours}", (Math.floor(values.idleHours * 10) / 10).toFixed(1))
     .replaceAll("{timestamp}", values.timestamp);
+}
+
+/** One row of the session list — only the fields this plugin decides on. */
+export interface SessionRow {
+  id?: string;
+  title?: string;
+  outcome?: string;
+  time?: { created?: number; updated?: number; busy?: number; idle?: number };
+}
+
+/**
+ * A session is finished when its last turn ended and nothing has run since.
+ *
+ * `time.idle` marks the end of a turn and `time.busy` moves forward while the agent works, so a busy
+ * stamp NEWER than the idle one means the pass is still going (measured 2026-11-28 on a live
+ * session: idle 17:09:44, busy 17:09:58). The grace window keeps a session alive across the short
+ * gap between two turns of the same pass.
+ */
+export function isFinished(session: SessionRow, now: number, graceMs: number): boolean {
+  const idle = Number(session.time?.idle ?? 0);
+  if (!Number.isFinite(idle) || idle <= 0) return false;
+  const busy = Number(session.time?.busy ?? 0);
+  if (Number.isFinite(busy) && busy > idle) return false;
+  return now - idle >= graceMs;
+}
+
+/**
+ * The scheduler's own sessions that have finished. Pure on purpose: this decides what disappears,
+ * so it is tested without an API call. A session the USER created is never a candidate.
+ */
+export function finishedSessions(
+  sessions: SessionRow[],
+  prefixes: string[],
+  now: number,
+  graceMs: number,
+): SessionRow[] {
+  return sessions.filter((session) => {
+    if (!isSchedulerSession(String(session.title ?? ""), prefixes)) return false;
+    return isFinished(session, now, graceMs);
+  });
+}
+
+/** What a pass left behind: the errors it hit and the last thing it said. */
+export interface SessionDigest {
+  errors: string[];
+  lastText: string;
+}
+
+/** One line of `sessions.log`: when, which session, how long, how it ended, and what went wrong. */
+export function passLine(session: SessionRow, digest: SessionDigest, deleted: boolean, now: number): string {
+  const created = Number(session.time?.created ?? 0);
+  const idle = Number(session.time?.idle ?? now);
+  const seconds = created > 0 && idle > created ? Math.round((idle - created) / 1000) : 0;
+  const duration = `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+  const detail = digest.errors[0] ?? digest.lastText;
+  const clean = detail.replaceAll(/\s+/g, " ").trim().slice(0, 240);
+  return [
+    new Date(idle > 0 ? idle : now).toISOString(),
+    String(session.title ?? "?"),
+    String(session.id ?? "?"),
+    duration,
+    `outcome=${String(session.outcome ?? "unknown")}`,
+    `errors=${digest.errors.length}`,
+    `deleted=${deleted ? "yes" : "no"}`,
+    clean === "" ? "-" : clean,
+  ].join(" | ");
 }
 
 /** A schedule is usable when every field the run depends on is present and sane. */
@@ -122,6 +255,10 @@ export function parseConfig(raw: unknown): CrontabConfig {
           prompt: row.prompt,
           enabled: row.enabled === true,
           title: typeof row.title === "string" ? row.title : undefined,
+          agent: typeof row.agent === "string" && row.agent.trim() !== "" ? row.agent.trim() : undefined,
+          minIdleHours: typeof row.minIdleHours === "number" && Number.isFinite(row.minIdleHours) && row.minIdleHours > 0
+            ? row.minIdleHours
+            : undefined,
         });
       } else {
         console.warn(`${LOG} ignoring an invalid schedule row`);
@@ -135,7 +272,10 @@ export function parseConfig(raw: unknown): CrontabConfig {
   const prefixes = Array.isArray(doc.schedulerPrefixes)
     ? doc.schedulerPrefixes.filter((value): value is string => typeof value === "string" && value !== "")
     : DEFAULT_PREFIXES;
-  return { enabled: doc.enabled === true, tickSeconds: tick, schedulerPrefixes: prefixes, schedules };
+  const retention = typeof doc.sessionRetentionDays === "number" && Number.isFinite(doc.sessionRetentionDays)
+    ? Math.max(0, doc.sessionRetentionDays)
+    : 0;
+  return { enabled: doc.enabled === true, tickSeconds: tick, schedulerPrefixes: prefixes, sessionRetentionDays: retention, schedules };
 }
 
 /**
@@ -178,19 +318,19 @@ function serviceCredentials(): { url: string; auth: string } | null {
   return { url: service.url, auth: `Basic ${token}` };
 }
 
-async function listSessions(url: string, auth: string): Promise<Array<{ title?: string; time?: { updated?: number } }>> {
+async function listSessions(url: string, auth: string): Promise<Array<{ id?: string; title?: string; time?: { updated?: number } }>> {
   const response = await fetch(`${url}/api/session?limit=2000`, { headers: { Authorization: auth } });
   if (!response.ok) return [];
   const payload = (await response.json()) as { data?: unknown } | unknown[];
   const rows = Array.isArray(payload) ? payload : (payload as { data?: unknown }).data;
-  return Array.isArray(rows) ? (rows as Array<{ title?: string; time?: { updated?: number } }>) : [];
+  return Array.isArray(rows) ? (rows as Array<{ id?: string; title?: string; time?: { updated?: number } }>) : [];
 }
 
-async function createSession(url: string, auth: string, title: string): Promise<string | null> {
+async function createSession(url: string, auth: string, title: string, agent?: string): Promise<string | null> {
   const response = await fetch(`${url}/api/session`, {
     method: "POST",
     headers: { Authorization: auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify(agent ? { title, agent } : { title }),
   });
   if (!response.ok) return null;
   const payload = (await response.json()) as { data?: { id?: string } };
@@ -206,11 +346,96 @@ async function sendPrompt(url: string, auth: string, sessionID: string, text: st
   return response.ok;
 }
 
-async function fire(schedule: Schedule, config: CrontabConfig, state: Record<string, string>): Promise<void> {
+/**
+ * Removes a session and everything attached to it.
+ *
+ * The route is `DELETE /api/session/{id}` — measured 2026-11-25 against the running service: 204 and
+ * a following GET returns 404. The legacy `/session/{id}` answers 405 and is never used. A 404 here
+ * counts as success: the session is gone, which is the whole point.
+ */
+async function deleteSession(url: string, auth: string, sessionID: string): Promise<boolean> {
+  const response = await fetch(`${url}/api/session/${sessionID}`, { method: "DELETE", headers: { Authorization: auth } });
+  return response.ok || response.status === 404;
+}
+
+/** Appends one line to `sessions.log`. A log that cannot be written is reported, never swallowed. */
+function appendLog(line: string): void {
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    fs.appendFileSync(SESSIONS_LOG, `${line}\n`, "utf8");
+  } catch (error) {
+    console.warn(`${LOG} sessions.log could not be written: ${String(error)}`);
+  }
+}
+
+/**
+ * Reads the tail of a session and keeps only what a reader needs later: the errors it hit and the
+ * last thing it said. The transcript is deleted right after, so this is the only copy.
+ */
+async function sessionDigest(url: string, auth: string, sessionID: string): Promise<SessionDigest> {
+  const empty: SessionDigest = { errors: [], lastText: "" };
+  const response = await fetch(`${url}/api/session/${sessionID}/message?limit=120`, { headers: { Authorization: auth } });
+  if (!response.ok) return empty;
+  const payload = (await response.json()) as { data?: unknown };
+  const rows = Array.isArray(payload?.data)
+    ? (payload.data as Array<{ type?: string; content?: Array<Record<string, unknown>> }>)
+    : [];
+  const errors: string[] = [];
+  let lastText = "";
+  for (const row of rows) {
+    if (row.type !== "assistant") continue;
+    for (const part of row.content ?? []) {
+      if (part.type === "text" && typeof part.text === "string" && part.text.trim() !== "") {
+        lastText = part.text.trim();
+        continue;
+      }
+      if (part.type !== "tool") continue;
+      const state = part.state as { status?: string; content?: Array<{ text?: string }> } | undefined;
+      const text = (state?.content ?? []).map((item) => item.text ?? "").join(" ").trim();
+      if (text === "") continue;
+      const failed = state?.status === "error" || /^ERROR\b/i.test(text) || /\bERROR:/.test(text);
+      if (failed && !errors.includes(text)) errors.push(text);
+    }
+  }
+  // A plain `ERROR ...` sentence reads better in the log than a JSON blob that merely contains one,
+  // so those go first; the rest is kept as evidence when there is nothing else.
+  const direct = errors.filter((text) => /^ERROR\b/i.test(text));
+  const rest = errors.filter((text) => !/^ERROR\b/i.test(text));
+  return { errors: [...direct, ...rest].slice(0, 3), lastText };
+}
+
+/**
+ * Removes the scheduler's finished sessions, writing what each pass did to `sessions.log` first.
+ *
+ * The log line is written BEFORE the delete: if the delete fails the line still exists, and if the
+ * log cannot be written the session is still deleted — a pass is never kept alive by a failed log.
+ */
+export async function reapFinished(config: CrontabConfig, now: number): Promise<number> {
+  const credentials = serviceCredentials();
+  if (!credentials) return 0;
+  const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
+  const sessions = await listSessions(credentials.url, credentials.auth);
+  const finished = finishedSessions(sessions, prefixes, now, FINISHED_GRACE_MS);
+  let removed = 0;
+  for (const session of finished) {
+    const id = String(session.id ?? "");
+    if (id === "") continue;
+    const digest = await sessionDigest(credentials.url, credentials.auth, id);
+    const deleted = await deleteSession(credentials.url, credentials.auth, id);
+    appendLog(passLine(session, digest, deleted, now));
+    if (deleted) removed += 1;
+  }
+  if (finished.length > 0) {
+    console.log(`${LOG} reap: ${removed}/${finished.length} finished session(s) removed, logged to sessions.log`);
+  }
+  return removed;
+}
+
+async function fire(schedule: Schedule, config: CrontabConfig, state: Record<string, string>): Promise<boolean> {
   const credentials = serviceCredentials();
   if (!credentials) {
     console.warn(`${LOG} ${schedule.id}: no service credentials — nothing sent`);
-    return;
+    return false;
   }
   const now = Date.now();
   const date = new Date(now);
@@ -218,22 +443,57 @@ async function fire(schedule: Schedule, config: CrontabConfig, state: Record<str
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
   const sessions = await listSessions(credentials.url, credentials.auth);
   const idle = idleHours(sessions, now, prefixes);
+
+  // A gated pass creates NO session: the agent would only answer "too early", and that session would
+  // sit in the USER's list for nothing. The attempt is still recorded, so the gate is re-evaluated on
+  // the next interval instead of on every tick.
+  const minimum = schedule.minIdleHours ?? 0;
+  if (minimum > 0 && idle < minimum) {
+    state[schedule.id] = new Date(now).toISOString();
+    writeJson(STATE_FILE, state);
+    console.log(`${LOG} ${schedule.id}: skipped — idle ${idle.toFixed(1)} h < ${minimum} h, no session created`);
+    return false;
+  }
+
   const text = fillPrompt(schedule.prompt, { idleHours: idle, timestamp });
 
   const title = titleFor(schedule, date);
-  const sessionID = await createSession(credentials.url, credentials.auth, title);
+  const sessionID = await createSession(credentials.url, credentials.auth, title, schedule.agent);
   if (!sessionID) {
     console.warn(`${LOG} ${schedule.id}: the session could not be created`);
-    return;
+    return false;
   }
   const sent = await sendPrompt(credentials.url, credentials.auth, sessionID, text);
   if (!sent) {
     console.warn(`${LOG} ${schedule.id}: the prompt did not go through (session ${sessionID})`);
-    return;
+    return false;
   }
   state[schedule.id] = new Date().toISOString();
   writeJson(STATE_FILE, state);
   console.log(`${LOG} ${schedule.id}: fired into ${title} (${sessionID}), idle ${idle.toFixed(1)} h`);
+  return true;
+}
+
+/**
+ * Deletes the scheduler's own sessions past the retention window.
+ *
+ * The transcript is the only record of what a pass judged, so retention is opt-in and never touches
+ * a session the scheduler did not name itself.
+ */
+export async function sweep(config: CrontabConfig, now: number): Promise<number> {
+  const days = config.sessionRetentionDays ?? 0;
+  if (!(days > 0)) return 0;
+  const credentials = serviceCredentials();
+  if (!credentials) return 0;
+  const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
+  const sessions = await listSessions(credentials.url, credentials.auth);
+  const stale = staleSessions(sessions, prefixes, days, now);
+  let removed = 0;
+  for (const sessionID of stale) {
+    if (await deleteSession(credentials.url, credentials.auth, sessionID)) removed += 1;
+  }
+  console.log(`${LOG} retention ${days} d: ${removed} session(s) deleted, ${stale.length - removed} could not be`);
+  return removed;
 }
 
 /**
@@ -247,8 +507,7 @@ export async function dispatch(
 ): Promise<string[]> {
   const fired: string[] = [];
   for (const schedule of dueSchedules(config, state, now)) {
-    await fire(schedule, config, state);
-    fired.push(schedule.id);
+    if (await fire(schedule, config, state)) fired.push(schedule.id);
   }
   return fired;
 }
@@ -277,8 +536,16 @@ export default {
 
     // The config is re-read on every tick: enabling a schedule in the file must work without a
     // host reload (USER, 2026-11-18 — the first version only woke up on restart).
+    let lastSweep = 0;
+    let lastReap = 0;
     const timer = setInterval(() => {
       const config = parseConfig(readJson(configPath));
+      // Reaping runs even when the scheduler is off: the sessions it created are its leftovers, and
+      // the log line is the only record left once they are gone.
+      if (Date.now() - lastReap >= 60_000) {
+        lastReap = Date.now();
+        void reapFinished(config, Date.now()).catch((error) => console.warn(`${LOG} reap: ${String(error)}`));
+      }
       if (!config.enabled) return;
       const state = (readJson(STATE_FILE) as Record<string, string> | null) ?? {};
       for (const schedule of dueSchedules(config, state, Date.now())) {
@@ -287,6 +554,11 @@ export default {
         void fire(schedule, config, state)
           .catch((error) => console.warn(`${LOG} ${schedule.id}: ${String(error)}`))
           .finally(() => inFlight.delete(schedule.id));
+      }
+      // Retention runs at most once an hour: a list call every tick would be noise for nothing.
+      if ((config.sessionRetentionDays ?? 0) > 0 && Date.now() - lastSweep >= 3_600_000) {
+        lastSweep = Date.now();
+        void sweep(config, Date.now()).catch((error) => console.warn(`${LOG} sweep: ${String(error)}`));
       }
     }, (initial.tickSeconds ?? 30) * 1000);
     (timer as { unref?: () => void }).unref?.();

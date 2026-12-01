@@ -6,6 +6,7 @@
     "session-",
     "crontab:"
   ],
+  "sessionRetentionDays": 0,
   "schedules": [
     {
       "id": "test-ok",

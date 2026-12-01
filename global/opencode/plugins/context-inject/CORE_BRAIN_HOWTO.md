@@ -1,7 +1,9 @@
 # CORE-BRAIN — HOW TO (the session close)
 
-This session has the core-brain memory layer: `core_memory`, reachable ONLY
-inside `execute` as `tools.core_memory(...)`. The V2 plugin hooks have no
+This session has the core-brain memory layer: `core_memory`, called **directly**
+as a tool — first-class since 2026-11-29. It is no longer inside `execute`, and
+`tools.core_memory(...)` no longer exists: use `core_memory` like `read` or
+`bash`, passing the `op` object as the argument. The V2 plugin hooks have no
 session-end member (A4 is UNKNOWN), so this file is the reminder that makes the
 close happen: **a session close is a ritual — never a silent exit.**
 

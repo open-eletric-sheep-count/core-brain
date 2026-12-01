@@ -2,7 +2,9 @@
 //
 // Registers exactly these things:
 //   - ONE tool, `core_memory`, which is the only path by which an agent reads
-//     or writes memory (who / store / recall — spec §7.2);
+//     or writes memory (who / store / recall — spec §7.2). It is registered
+//     FIRST-CLASS (`codemode: false`): the model calls it directly, without
+//     writing JavaScript (USER, 2026-11-29 — see the note at the registration);
 //   - THREE session hooks implementing the AUTOMATIC layer (Fatia 2,
 //     test/CONTRACT.md §9):
 //       * `context`    (A1) — injects the memory block into the model's system
@@ -902,6 +904,13 @@ export default {
               name: "core_memory",
               description: TOOL_DESCRIPTION,
               input: TOOL_SCHEMA,
+              // First-class on purpose (USER, 2026-11-29). In Code Mode the model had to WRITE
+              // JavaScript to call this tool, and a wrong assumption about the return shape silently
+              // threw the answer away — measured 2026-11-29: fifteen scheduled dream passes ran
+              // (`errors=0`) and not one memory was written, because the model tested
+              // `typeof r === "object"` on a JSON string and discarded the episodes. A direct tool
+              // costs its schema (~400 tokens) in every request, and buys a call with no code.
+              options: { codemode: false },
               execute,
             });
           }),

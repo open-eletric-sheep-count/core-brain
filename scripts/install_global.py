@@ -535,6 +535,10 @@ def main():
         print("Restart Codex; review the installed native handlers in /hooks.")
     else:
         print("Restart OpenCode V2; verify plugins with opencode plugin list.")
+        print(
+            "The scheduler (`crontab` plugin) ships DISABLED. To dream while the machine rests, enable it in "
+            "~/.config/opencode/plugins/crontab/config.json — see INSTALATION.md section 3.2."
+        )
     if not args.install_runtime and not args.context_inject_only:
         print(
             "Embedding runtime not provisioned by this command. Use --install-runtime or an existing real runtime."

@@ -6,6 +6,22 @@ MVP plan in [README.md](README.md).
 
 ---
 
+## Next
+
+- [ ] **N1 — Installer for an empty Docker container (single simple agent, 32 GB)** — produce an
+  installer that takes a **bare Docker image** (no Node, no OpenCode, no core-brain) and leaves a
+  working agent inside it: the suite installed, the memory store answering, and a session that can
+  read and write through `core_memory`. The target environment is a **simple agent on 32 GB** — the
+  installer must fit and run there, not on the workstation it was written on.
+  - **Acceptance.** `docker run` from the empty image → the installer runs unattended → the agent
+    answers a prompt and a memory round-trip (`store` then `recall`) succeeds; a second run of the
+    installer changes nothing (idempotent); the container's memory ceiling stays under 32 GB.
+  - **Open (to settle at kickoff):** which layer ships inside the image (core-brain only, or
+    core-brain + taulukko), where the model comes from (local engine vs. remote endpoint), and
+    whether the store lives in the container or on a mounted volume.
+
+---
+
 ## Suite — agents & templates
 
 - [ ] **1 — `AGENTS.md` delivered by `context-inject`** — the suite ships agents, helpers, plugins and skills, but **no behavioural contract**: `global/opencode/` contains no `AGENTS.md`, so a machine that installs only core-brain receives the skills and none of the rules that tell an agent to use them. Publish a shared instruction file and deliver it through the `context-inject` plugin, on `session.created` and `session.compacted`, under the `ALL` key.

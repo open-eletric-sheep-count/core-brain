@@ -147,7 +147,7 @@ check("log has an END line", /END DR-/.test(log), log.slice(0, 120));
 // 9. the daily limit: one dream per day unless forced (USER, 2026-11-19)
 writeFileSync(
   join(ROOT, "config.json"),
-  JSON.stringify({ dreamPerDay: 1, agents: [{ name: "CB_ALPHA", hasGlobalAccess: true, private: false }] }),
+  JSON.stringify({ dreams: true, dreamPerDay: 1, agents: [{ name: "CB_ALPHA", hasGlobalAccess: true, private: false }] }),
 );
 const four = await engine.invoke("CB_ALPHA", { op: "episode", summary: "Wrote the dreaming tests." });
 let limited = null;

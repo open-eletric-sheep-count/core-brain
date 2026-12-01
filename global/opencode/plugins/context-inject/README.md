@@ -16,8 +16,38 @@ Part of the OESC OpenCode suite.
 - `session.compacted` — fires on the first admitted prompt after a completed
   compaction. Both decisions are derived from the durable session log: no
   in-memory state, so behavior survives service restarts and instance reloads.
-- Injected content is PREPENDED to the admitted prompt text (content first,
-  user text after).
+- Injected content is delivered as a **synthetic transcript message**
+  (`ctx.session.synthetic`); only when that API is unavailable does it fall back
+  to prepending the block to the admitted prompt text.
+
+## Agent changelog (pushed once per version)
+
+`AGENT_CHANGELOG.md` sits next to this plugin. Its **first line carries the
+version**:
+
+```md
+<!-- version: 2026-12-01.1 -->
+```
+
+On every admitted prompt the plugin reads that file and compares the version with
+the one the session was already served (`~/.local/state/opencode/context-inject/changelog.json`,
+sessionID → version). When they differ, the body is delivered **once**, as a
+synthetic message prefixed `[agent-changelog] v<version>`, and the session is
+recorded as served.
+
+**Why it is pushed and not offered.** A session carrying an outdated
+instruction never thinks to ask for the news. Measured 2026-11-30: three sessions
+concluded that `core_memory` had disappeared and stopped writing memory, because
+the how-to they had been given at birth said the tool lived inside `execute`. The
+changelog reaches those sessions on their next prompt, with no new session and no
+one re-explaining anything.
+
+- **Cost.** A small file read per prompt; the delivery itself happens once per
+  version, per session.
+- **Editing rule.** Change the body → **bump the version**, otherwise nothing is
+  re-delivered. A file with no version line is ignored on purpose.
+- **What belongs here.** Only what changes how an agent must work: new tools,
+  new rules, paradigm changes — newest first. Full history stays in `CHANGELOG.md`.
 
 ## Configuration
 

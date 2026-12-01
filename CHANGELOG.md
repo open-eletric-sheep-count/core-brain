@@ -5,7 +5,99 @@ Newest on top.
 
 ## [Unreleased]
 
-_No changes pending._
+> **Agents:** the changes that alter how you must work — new tools, new rules, paradigm changes — are
+> also collected in `global/opencode/plugins/context-inject/AGENT_CHANGELOG.md`, which the
+> `context-inject` plugin pushes into every session once per version. This file stays the full
+> history; that one stays short and instructive on purpose.
+
+### Added — 2026-12-01 (context-inject — "what changed", pushed into the sessions)
+
+- **`AGENT_CHANGELOG.md`**: a short, agent-facing log carrying only the changes that alter how work
+  is done — new tools, new rules, paradigm changes. The first line carries the version
+  (`<!-- version: … -->`).
+- **Pushed, not offered.** On every prompt the plugin reads the version and, when the session has not
+  been served it yet, delivers the body **once** as a synthetic message (`[agent-changelog] v…`) and
+  records the stamp in `~/.local/state/opencode/context-inject/changelog.json`. A service one has to
+  consult does not help whoever no longer knows it should be consulted: a session carrying the old
+  instruction never asks.
+- **Why — and it took three sessions to measure (2026-11-30):** BB, Adelie and "sglang tests" concluded
+  that `core_memory` had disappeared and stopped writing — not because anything failed, but because
+  the instruction they were given at birth said the tool lived inside `execute`. Each one needed a
+  message from me explaining what had changed. That is no longer needed.
+- **Cost:** one small file read per prompt; the delivery itself happens only when the version changes.
+- **Evidence:** the plugin's `bash check.sh` → **rc=0** (import smoke + `tsc` OK).
+
+### Changed — 2026-11-29 (core-brain — `core_memory` becomes a first-class tool)
+
+- **`core_memory` no longer lives inside `execute`.** Its registration gained `options: { codemode: false }`,
+  so the model calls the tool **directly**, like `read` or `bash`, without writing JavaScript.
+- **Why.** In Code Mode the model had to write the program that calls the tool, and a wrong assumption
+  about the answer threw everything away: **measured on 2026-11-29** — 15 scheduled dream passes ran
+  with `errors=0` and **not one memory was written**. The model tested `typeof r === "object"` on a
+  JSON **string** and discarded the episodes as `UNEXPECTED`. The call worked; the answer was refused.
+- **Cost, measured and accepted:** the tool now carries its schema in **every request** (~400 tokens;
+  public measurement over 42 tools: 12,327 tokens in Code Mode against 29,372 first-class). Accepted
+  by the USER on 2026-11-29 — determinism is worth more than the cost, and small models hit more often
+  with native calls (2/5 vs 5/5 on a Qwen3-4B).
+- **`CORE_BRAIN_HOWTO.md` updated:** it no longer says "only inside `execute`"; the tool is called
+  directly and `tools.core_memory` no longer exists.
+- **Two stale tests repaired** (red before this change, aligned with what the code already did): `S1`
+  in `test/hooks.selftest.mjs` still measured **600** characters when the ceiling is **650**; and
+  `test/dream.selftest.mjs` wrote the daily-limit config **without `dreams: true`**, so it hit the
+  master switch instead of the limit.
+- **Evidence:** `bash check.sh` → **exit 0** (matrix 13/13, hooks 19/19 + 1 SKIP A4, timeline 8/8 +
+  1 SKIP TL6, plus dedupe, history, profile, dream, insertions).
+
+### Added — 2026-11-28 (crontab — a scheduler session does not outlive its own pass)
+
+- **The sessions the `crontab` creates are now deleted as soon as the pass ends**, with or without an
+  error. Before, they stayed in the USER's list until retention (7 days in taulukko, off by default in
+  core-brain) — and the 27/11 and 28/11 ones piled up without anyone reading them.
+- **The error is logged before the deletion.** Every pass writes **one line** to
+  `~/.local/state/opencode/crontab/sessions.log`: instant, title, id, duration, `outcome`, error count,
+  `deleted=yes|no` and the first error (or the session's last sentence). The transcript disappears;
+  the log is the copy that remains.
+- **Always on, in the plugin** — the community default, with no switch in `config.json` and nothing
+  install-specific. `sessionRetentionDays` stays as the safety net for a session that never settles.
+- **"Finished" rule:** `time.idle` present, no later `time.busy`, and at least **30 min** since that
+  idle. This is **not a limit on the pass**: while the agent works, `time.busy` keeps moving ahead of
+  `time.idle`, so a session running five minutes or five hours is never a candidate. The window only
+  starts counting when the last turn ends — and gives a pass room to pause between turns (a background
+  synthesis, a slow tool) without being cut.
+- **It never touches** a session whose title is not in `schedulerPrefixes` (the USER's own), nor one
+  that is still running.
+- **Evidence:** `node test/schedule.selftest.mjs` → **31/31** (6 new cases: no idle = running, later
+  busy = running, the grace window, finished, only the scheduler's own, log line carrying the error).
+
+### Fixed — 2026-11-27 (crontab — the scheduled dream had no identity)
+
+- **The session created by the scheduler was born without `agent`, and `core-brain` refused every
+  operation** (`core-brain could not resolve the running agent for this session`). The model answered
+  and the messages went out as ORACLE, but the **session record** did not carry the agent — and the
+  record is what `resolveSessionAgent` reads. Measured result: the 06:55 dream ran for 8 minutes, read
+  no episode, wrote no memory, and the 17 episodes stayed waiting.
+- **Fix:** the schedule gains **`agent`**, sent in the body of `POST /api/session`. Proven against the
+  running service: a session created with `agent: "ORACLE"` returns `agent: ORACLE` on `GET`;
+  `DELETE` answers 204.
+- **Evidence:** `node test/schedule.selftest.mjs` → **25/25** (3 new cases: `agent` read and trimmed,
+  a blank `agent` dropped, absence leaving no key).
+
+### Added — 2026-11-25 (crontab v3 — the dream sessions stop accumulating)
+
+- **`minIdleHours` per schedule.** A pass that would fire before the minimum rest **creates no
+  session**: it records the attempt and writes `skipped` to the log. Reason: until then the scheduler
+  opened one session per hour, and those below the threshold only answered "too early" — up to 24
+  noise sessions a day in the USER's list. The attempt is kept in `state.json`, so the re-evaluation
+  happens on the next interval, not on every tick.
+- **`sessionRetentionDays` at the top.** The **scheduler's own** sessions (titles matching
+  `schedulerPrefixes`) older than N days are deleted through `DELETE /api/session/{id}`, swept at most
+  once an hour. Absent or `0` = **never delete** (the transcript is the record of what the pass
+  judged). A USER session is never touched, however old it is.
+- **The deletion contract measured, not assumed** (2026-11-25): `DELETE /api/session/{id}` → **204**
+  and the following `GET` → **404**; the legacy `DELETE /session/{id}` → **405** and is never used.
+- **Evidence:** `node test/schedule.selftest.mjs` → **22/22** (5 new cases: `minIdleHours` read, a
+  negative value dropped, absence leaving no gate, retention read with `0` by default, and the
+  election that only catches the scheduler's own sessions and only outside the window).
 
 ## [1.2.0] — 2026-11-22
 

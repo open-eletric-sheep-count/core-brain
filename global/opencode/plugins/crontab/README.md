@@ -26,6 +26,18 @@ without memory, dreams or any other feature attached (USER, 2026-11-18).
 - **`tickSeconds`** — how often the due check runs (floor 5, default 30). **The config is re-read on
   every tick**, so enabling a schedule works without restarting the host.
 - **`everyMinutes`** — interval counted from the last successful run (state file), not from boot.
+- **`minIdleHours`** (per schedule, optional) — a pass that would fire before the machine has rested
+  this long creates **no session**: it records the attempt and logs `skipped`, so it is re-evaluated
+  on the next interval, never on every tick. Absent or 0 = no gate.
+- **`agent`** (per schedule, optional) — the agent the session is created with. **Set it whenever the
+  prompt's tooling resolves the caller by the session record**: a session created through the API
+  without this field carries no `agent`, and the call is refused (measured 2026-11-27: the dream was
+  refused with `core-brain could not resolve the running agent`, while the messages themselves were
+  all from ORACLE). Absent = the app's default agent, unrecorded.
+- **`sessionRetentionDays`** (top level, optional) — the scheduler's **own** sessions (titles matching
+  `schedulerPrefixes`) older than this many days are deleted through `DELETE /api/session/{id}`,
+  swept at most once an hour. Absent or 0 = no backstop. A session of the USER is never touched,
+  however old it is.
 - **`schedulerPrefixes`** — titles that mark a session as the scheduler's own. They are **excluded
   from the idle measurement**, otherwise a dream session would reset the clock it was triggered by.
 - **`title`** — template; `{timestamp}` becomes `YYYYMMDD-HHMM`, so the default name is
@@ -33,9 +45,40 @@ without memory, dreams or any other feature attached (USER, 2026-11-18).
 - **`prompt`** — the text handed to the session. Placeholders: **`{idleHours}`** (hours since the
   USER's last activity, one decimal) and **`{timestamp}`**.
 
+## A finished session does not survive its pass
+
+Always on — it is the plugin's default, with no switch in `config.json`.
+
+1. every minute the plugin lists the sessions and elects the ones **it created** (title matching
+   `schedulerPrefixes`) that have **finished**: `time.idle` set, no `time.busy` after it, and at least
+   **30 min** since that idle mark. This is **not** a limit on the pass — while the agent works,
+   `time.busy` keeps moving past `time.idle`, so a session running 5 minutes or 5 hours is never a
+   candidate. The window starts counting only after the last turn ended, and gives a pass room to
+   pause between turns (a background synthesis, a slow tool) without being cut;
+2. it reads the tail of the session and keeps two things: the **errors** it hit (a tool result whose
+   status is `error` or whose text starts with `ERROR`) and the **last thing it said**;
+3. it writes **one line** to `~/.local/state/opencode/crontab/sessions.log` **before** deleting:
+
+   ```
+   2026-11-28T09:16:04.747Z | dream-20261128-0700 | ses_ddf0b82fdffeYY2JaV9woCBDSf | 10m 12s | outcome=succeeded | errors=1 | deleted=yes | ERROR: core-brain could not resolve the running agent for this session; nothing was read or written.
+   ```
+
+4. it deletes the session through `DELETE /api/session/{id}` (204, or 404 = already gone).
+
+**Why the log comes first.** The transcript is deleted, so the log is the only copy of what the pass
+judged. The line is written before the delete; if the delete fails the line stays with
+`deleted=no`, and if the log cannot be written the session is still deleted and the failure is
+reported on the console — a finished pass is never kept alive by a broken log.
+
+**What this never touches:** a session whose title is not one of `schedulerPrefixes` (the USER's own),
+a session still running, and a session that never reached an idle mark. `sessionRetentionDays` stays
+as the backstop for a session that never finishes.
+
 ## State
 
 `~/.local/state/opencode/crontab/state.json` — `{ "<id>": "<ISO instant of the last run>" }`.
+
+`~/.local/state/opencode/crontab/sessions.log` — one line per finished pass (see above).
 
 ## How a run works
 
@@ -43,7 +86,8 @@ without memory, dreams or any other feature attached (USER, 2026-11-18).
 2. it lists the sessions to measure idle (the scheduler's own are filtered out);
 3. `POST /api/session` (standardised title), then `POST /api/session/<id>/prompt` with the filled text;
 4. on success the instant is written to the state file;
-5. one run per schedule at a time — a slow session never doubles the next one.
+5. one run per schedule at a time — a slow session never doubles the next one;
+6. once the pass finishes, its line goes to `sessions.log` and the session is deleted.
 
 Credentials come from the same `service.json` the Jarvis reads; nothing is hard-coded.
 
@@ -53,4 +97,5 @@ Credentials come from the same `service.json` the Jarvis reads; nothing is hard-
 node test/schedule.selftest.mjs
 ```
 
-The rules are pure: interval, titles, idle and placeholders are tested without a timer or a session.
+The rules are pure: interval, titles, idle, placeholders, finished-detection and the log line are
+tested without a timer or a session.

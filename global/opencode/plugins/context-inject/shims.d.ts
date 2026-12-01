@@ -9,6 +9,8 @@ declare module "node:fs" {
   export function existsSync(path: string): boolean;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function appendFileSync(path: string, data: string): void;
+  export function writeFileSync(path: string, data: string, encoding?: string): void;
+  export function renameSync(oldPath: string, newPath: string): void;
 }
 
 declare module "node:os" {
