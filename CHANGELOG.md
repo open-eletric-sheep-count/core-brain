@@ -10,6 +10,27 @@ Newest on top.
 > `context-inject` plugin pushes into every session once per version. This file stays the full
 > history; that one stays short and instructive on purpose.
 
+### Changed — 2026-12-01 (core-brain — episodes and dreams move into `memory.db`)
+
+- **The store is no longer half file, half database.** Only the *memories* had been migrated; the
+  episodic diary and the dream records stayed in `episodes.json` / `dreams.json`, written on every
+  episode and on every pass (measured: `episodes.json` written at 17:37, `dreams.json` at 05:17, both
+  while `memory.db` was already the live memory store).
+- **Two tables added to the schema** (`engine/persistence.ts`): `episodes` (id, namespace, agent, at,
+  summary, session_id, channel, tags, engram_ids, dreamed_at, created_at) and `dream_links`
+  (dream_id, namespace, kind, ref). The second one exists because the `dreams` table only stored
+  **counts** — the id lists lived nowhere else, which is exactly why the JSON file was still needed.
+- **One door for reads and writes**: `readEpisodesFor` / `writeEpisodesFor` / `readDreamsFor` /
+  `writeDreamsFor` in `store.ts` choose the database when `sqliteEnabled()` and fall back to the file
+  otherwise, so `CORE_BRAIN_STORE=json` remains a working escape hatch.
+- **`scripts/migrate-episodes-dreams.mjs`** — one-shot, idempotent (`INSERT OR IGNORE`), `--dry-run`,
+  and it never deletes or rewrites a JSON file (they stay as the rollback snapshot). Measured on the
+  live store: **219 episodes, 20 dreams, 294 links**, all matching the files.
+- **Evidence:** `bash check.sh` → **exit 0** (matrix 13/13, hooks 19/19 + 1 SKIP A4, timeline 8/8 +
+  1 SKIP TL6, plus dedupe, history, profile, dream, insertions). The timeline suite (TL3) covers the
+  import: fields intact, second run changes nothing.
+- **Upgrade step for an existing install** (once, after installing): `node scripts/migrate-episodes-dreams.mjs`.
+
 ### Added — 2026-12-01 (context-inject — "what changed", pushed into the sessions)
 
 - **`AGENT_CHANGELOG.md`**: a short, agent-facing log carrying only the changes that alter how work

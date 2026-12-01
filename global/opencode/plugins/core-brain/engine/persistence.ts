@@ -50,6 +50,16 @@ const SCHEMA = `
     real INTEGER DEFAULT 1, archived_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_memories_history_ns ON memories_history(namespace);
+  CREATE TABLE IF NOT EXISTS episodes (
+    id TEXT PRIMARY KEY, namespace TEXT NOT NULL, agent TEXT, at TEXT NOT NULL,
+    summary TEXT NOT NULL, session_id TEXT, channel TEXT, tags TEXT, engram_ids TEXT,
+    dreamed_at TEXT, created_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_episodes_ns_at ON episodes(namespace, at);
+  CREATE TABLE IF NOT EXISTS dream_links (
+    dream_id TEXT NOT NULL, namespace TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
+    PRIMARY KEY (dream_id, kind, ref)
+  );
 `;
 
 type Db = DatabaseSync;
@@ -243,6 +253,143 @@ export function writeRecordsToDb(file: string, records: unknown[]): void {
         (record.real as boolean) === false ? 0 : 1,
       );
       fts.run(id, String(record.text ?? ""));
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Episodes and dreams — migrated off their JSON files (USER, 2026-12-01).
+// ---------------------------------------------------------------------------
+
+/** The namespace's episodic diary, or null when the database does not exist yet. */
+export function readEpisodesFromDb(file: string): unknown[] | null {
+  const root = rootOf(file);
+  if (!existsSync(join(root, "memory.db"))) return null;
+  const db = databaseFor(root);
+  const ns = namespaceOf(file);
+  const rows = db.prepare("SELECT * FROM episodes WHERE namespace = ? ORDER BY at").all(ns);
+  return rows.map((row) => ({
+    id: row.id,
+    at: row.at,
+    agent: row.agent ?? undefined,
+    summary: row.summary,
+    ...(row.session_id ? { sessionId: row.session_id } : {}),
+    ...(row.channel ? { channel: row.channel } : {}),
+    ...(row.tags ? { tags: JSON.parse(String(row.tags)) } : {}),
+    ...(row.engram_ids ? { engramIds: JSON.parse(String(row.engram_ids)) } : {}),
+    ...(row.dreamed_at ? { dreamedAt: row.dreamed_at } : {}),
+  }));
+}
+
+/** Replaces the namespace's episodes with `episodes`, in one transaction. */
+export function writeEpisodesToDb(file: string, episodes: unknown[]): void {
+  const root = rootOf(file);
+  const db = databaseFor(root);
+  const ns = namespaceOf(file);
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM episodes WHERE namespace = ?").run(ns);
+    const insert = db.prepare(
+      `INSERT OR REPLACE INTO episodes
+       (id, namespace, agent, at, summary, session_id, channel, tags, engram_ids, dreamed_at, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+    for (const raw of episodes) {
+      const episode = raw as Record<string, unknown>;
+      if (typeof episode.id !== "string" || typeof episode.at !== "string") continue;
+      insert.run(
+        episode.id,
+        ns,
+        (episode.agent as string) ?? null,
+        episode.at,
+        String(episode.summary ?? ""),
+        (episode.sessionId as string) ?? null,
+        (episode.channel as string) ?? null,
+        Array.isArray(episode.tags) ? JSON.stringify(episode.tags) : null,
+        Array.isArray(episode.engramIds) ? JSON.stringify(episode.engramIds) : null,
+        (episode.dreamedAt as string) ?? null,
+        new Date().toISOString(),
+      );
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** The namespace's dream records (with their id lists), or null when the database is absent. */
+export function readDreamsFromDb(file: string): unknown[] | null {
+  const root = rootOf(file);
+  if (!existsSync(join(root, "memory.db"))) return null;
+  const db = databaseFor(root);
+  const ns = namespaceOf(file);
+  const rows = db.prepare("SELECT * FROM dreams WHERE namespace = ? ORDER BY started_at").all(ns);
+  const links = db.prepare("SELECT dream_id, kind, ref FROM dream_links WHERE namespace = ?").all(ns);
+
+  const byDream = new Map<string, { episode: string[]; memory: string[]; reinforced: string[] }>();
+  for (const link of links) {
+    const id = String(link.dream_id);
+    const bucket = byDream.get(id) ?? { episode: [], memory: [], reinforced: [] };
+    const kind = String(link.kind);
+    if (kind === "episode") bucket.episode.push(String(link.ref));
+    else if (kind === "memory") bucket.memory.push(String(link.ref));
+    else if (kind === "reinforced") bucket.reinforced.push(String(link.ref));
+    byDream.set(id, bucket);
+  }
+
+  return rows.map((row) => {
+    const bucket = byDream.get(String(row.id)) ?? { episode: [], memory: [], reinforced: [] };
+    return {
+      id: row.id,
+      at: row.started_at,
+      episodes: bucket.episode,
+      memories: bucket.memory,
+      ...(bucket.reinforced.length > 0 ? { reinforced: bucket.reinforced } : {}),
+    };
+  });
+}
+
+/** Replaces the namespace's dream records and their links, in one transaction. */
+export function writeDreamsToDb(file: string, dreams: unknown[]): void {
+  const root = rootOf(file);
+  const db = databaseFor(root);
+  const ns = namespaceOf(file);
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM dream_links WHERE namespace = ?").run(ns);
+    db.prepare("DELETE FROM dreams WHERE namespace = ?").run(ns);
+    const insertDream = db.prepare(
+      `INSERT OR REPLACE INTO dreams
+       (id, namespace, started_at, finished_at, status, episodes, created, reinforced, merged, pending, similar)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+    const insertLink = db.prepare(
+      "INSERT OR IGNORE INTO dream_links (dream_id, namespace, kind, ref) VALUES (?,?,?,?)",
+    );
+    for (const raw of dreams) {
+      const dream = raw as Record<string, unknown>;
+      if (typeof dream.id !== "string" || typeof dream.at !== "string") continue;
+      insertDream.run(
+        dream.id,
+        ns,
+        dream.at,
+        null,
+        "done",
+        Array.isArray(dream.episodes) ? dream.episodes.length : 0,
+        Array.isArray(dream.memories) ? dream.memories.length : 0,
+        Array.isArray(dream.reinforced) ? dream.reinforced.length : 0,
+        0,
+        0,
+        null,
+      );
+      for (const ref of (dream.episodes as unknown[]) ?? []) insertLink.run(dream.id, ns, "episode", String(ref));
+      for (const ref of (dream.memories as unknown[]) ?? []) insertLink.run(dream.id, ns, "memory", String(ref));
+      for (const ref of (dream.reinforced as unknown[]) ?? []) insertLink.run(dream.id, ns, "reinforced", String(ref));
     }
     db.exec("COMMIT");
   } catch (error) {

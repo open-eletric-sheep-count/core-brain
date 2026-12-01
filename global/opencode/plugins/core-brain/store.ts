@@ -49,6 +49,8 @@ import {
   listDreamMemories,
   listDreamRuns,
   readRecordsFromDb,
+  readEpisodesFromDb,
+  readDreamsFromDb,
   namespacesInDb,
   readVectorsFromDb,
   resolveDreamMemoriesBySurvivor,
@@ -56,6 +58,8 @@ import {
   sqliteEnabled,
   startDreamRun,
   writeRecordsToDb,
+  writeEpisodesToDb,
+  writeDreamsToDb,
   writeVectorsToDb,
 } from "./engine/persistence.ts";
 import { createMsMarcoReranker, resolveRerankerName, type Reranker } from "./engine/reranker.ts";
@@ -388,6 +392,43 @@ function readDreams(file: string): DreamRecord[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Episodes and dreams read through ONE door (USER, 2026-12-01): the database when it is enabled,
+ * the JSON file otherwise. Rewriting this pair of functions is what moved the store off the files
+ * without touching the operations above them.
+ */
+function readEpisodesFor(root: string, ns: Namespace): Episode[] {
+  if (sqliteEnabled()) {
+    const fromDb = readEpisodesFromDb(episodesFileFor(root, ns));
+    if (fromDb !== null) return fromDb as Episode[];
+  }
+  return readEpisodes(episodesFileFor(root, ns));
+}
+
+function writeEpisodesFor(root: string, ns: Namespace, episodes: Episode[]): void {
+  if (sqliteEnabled()) {
+    writeEpisodesToDb(episodesFileFor(root, ns), episodes);
+    return;
+  }
+  writeFileAtomic(episodesFileFor(root, ns), episodes);
+}
+
+function readDreamsFor(root: string, ns: Namespace): DreamRecord[] {
+  if (sqliteEnabled()) {
+    const fromDb = readDreamsFromDb(dreamsFileFor(root, ns));
+    if (fromDb !== null) return fromDb as DreamRecord[];
+  }
+  return readDreams(dreamsFileFor(root, ns));
+}
+
+function writeDreamsFor(root: string, ns: Namespace, dreams: DreamRecord[]): void {
+  if (sqliteEnabled()) {
+    writeDreamsToDb(dreamsFileFor(root, ns), dreams);
+    return;
+  }
+  writeFileAtomic(dreamsFileFor(root, ns), dreams);
 }
 
 /**
@@ -1333,10 +1374,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
       episode.sessionId = request.sessionId;
     }
 
-    const episodesFile = episodesFileFor(root, ns);
-    const episodes = readEpisodes(episodesFile);
+    const episodes = readEpisodesFor(root, ns);
     episodes.push(episode);
-    writeFileAtomic(episodesFile, episodes);
+    writeEpisodesFor(root, ns, episodes);
 
     return { ok: true, id: episode.id, ns: nsLabel(ns) };
   }
@@ -1374,7 +1414,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     // read path never widens the read set — same rule as recall.
     const episodes: Episode[] = [];
     for (const ns of requested) {
-      for (const episode of readEpisodes(episodesFileFor(root, ns))) {
+      for (const episode of readEpisodesFor(root, ns)) {
         if (!episode || typeof episode !== "object") continue;
         if (sinceMs !== null) {
           const at = Date.parse(String(episode.at));
@@ -1440,8 +1480,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
    */
   async function dreamOp(policy: AgentPolicy, request: DreamRequest): Promise<DreamResult> {
     const own = authorizeWrite(policy, "self", lookup);
-    const episodesFile = episodesFileFor(root, own);
-    const episodes = readEpisodes(episodesFile);
+    const episodes = readEpisodesFor(root, own);
 
     const ids = Array.isArray(request.episodeIds) ? request.episodeIds.filter((id) => typeof id === "string") : [];
     const wanted = Array.isArray(request.memories) ? request.memories : [];
@@ -1516,7 +1555,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     // Daily ceiling (USER, 2026-11-19): consolidation is not a treadmill.
     const perDay = readDreamPerDay(existsSync(configPath) ? configPath : null);
     const today = new Date().toISOString().slice(0, 10);
-    const dreamsSoFar = readDreams(dreamsFileFor(root, own)).filter((d) => String(d.at).slice(0, 10) === today);
+    const dreamsSoFar = readDreamsFor(root, own).filter((d) => String(d.at).slice(0, 10) === today);
     if (request.force !== true && (perDay === 0 || dreamsSoFar.length >= perDay)) {
       const message =
         `core_memory dream: daily limit reached (${dreamsSoFar.length}/${perDay} today) — ` +
@@ -1594,10 +1633,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
         ...[...created, ...reinforced].filter((id) => !engramIds.includes(id)),
       ];
     }
-    writeFileAtomic(episodesFile, episodes);
+    writeEpisodesFor(root, own, episodes);
 
-    const dreamsFile = dreamsFileFor(root, own);
-    const dreams = readDreams(dreamsFile);
+    const dreams = readDreamsFor(root, own);
     const record: DreamRecord = {
       id: dream,
       at,
@@ -1606,7 +1644,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       ...(reinforced.length > 0 ? { reinforced } : {}),
     };
     dreams.push(record);
-    writeFileAtomic(dreamsFile, dreams);
+    writeDreamsFor(root, own, dreams);
 
     // The night's accounting, at the END (USER, 2026-11-20): one point from every memory, then
     // everything at zero is retired, then the retired rows leave the live table for the history.
@@ -2259,14 +2297,13 @@ export function createEngine(options: EngineOptions = {}): Engine {
           } else {
             target = { kind: "global" };
           }
-          const episodeFile = episodesFileFor(root, target);
-          const currentEpisodes = readEpisodes(episodeFile);
+          const currentEpisodes = readEpisodesFor(root, target);
           if (currentEpisodes.some((episode) => String(episode.id) === id)) {
             skippedEpisodes += 1;
             continue; // never overwrite an existing id (§10.5 rule 5)
           }
           currentEpisodes.push(importedEpisodeFrom(row));
-          writeFileAtomic(episodeFile, currentEpisodes);
+          writeEpisodesFor(root, target, currentEpisodes);
           importedEpisodes += 1;
         }
       }
