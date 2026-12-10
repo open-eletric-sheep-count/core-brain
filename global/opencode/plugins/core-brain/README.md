@@ -73,6 +73,15 @@ instead of being refused.
 | `hasGlobalAccess` | boolean | no (default `true`) | Whether this agent may read and write the shared `global` namespace. |
 | `private` | boolean | no (default `false`) | Whether this agent's own namespace is closed to every other agent. |
 
+### Top-level keys
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `memoriesPerContext` | number | `5` | How many memories the automatic block carries from each half (global, then the agent's own). `0` = no block. |
+| `memoryMaxChars` | number | `650` | Ceiling for one memory's text; a longer one is refused, never truncated. |
+| `injectionLog` | boolean | `false` | When true, every automatic injection appends what it carried — session, agent, and each memory with its scope (`global`/`agent`) and kind (`meta.type`) — to `<data root>/logs/injection.log`, and also records the sessions that received nothing and why (`not-opted-in`, `memoriesPerContext=0`, `recall-failed`, `no-match`, `unchanged`). Each header names what the block was searched by — `query="<first 100 chars, secrets redacted>"`, or `query=none note=cold-start` for a session's opening turn, which is chosen by ranking. The host fires the hook once per model step: the turn's block is recalled and logged once (`inject`), and each later step of the same turn writes one `carry ... note=same-turn` line. `CORE_BRAIN_INJECTION_LOG` overrides the file for one run, because an install rewrites `config.json` from the model. |
+| `scoreDecay` | object | absent | Which spaces lose the nightly point at the end of each dream (a memory at `0` is retired). `global` (boolean, default `true`) switches the shared space; `include` (agent names) makes ONLY those agents decay; `exclude` (agent names) makes every agent decay EXCEPT those. Filling both lists is invalid (see below). Absent key = every space decays, the behaviour before the key existed. Example — only the global space and ORACLE: `"scoreDecay": { "global": true, "include": ["ORACLE"] }`. |
+
 **Precedence** (first existing file wins):
 
 1. `options.configPath` — plugin options, when the plugin is configured with an
@@ -98,6 +107,10 @@ The whole file is validated **at init, before any read or write**:
   knowledge nor keeps its own space readable-by-others. The rule is applied
   **after** the defaults are resolved, so a row with `hasGlobalAccess: false`
   and no `private` still aborts (its `private` defaults to `false`).
+- **`scoreDecay` with both `include` and `exclude` filled is invalid** and aborts
+  the engine with `InvalidConfigurationError` (message `scoreDecay: 'include' and
+  'exclude' cannot both be filled — use one list`). So does a `scoreDecay` that
+  is not an object, a non-boolean `global`, or a list that is not agent names.
 
 An agent that is **not** listed in `config.json` is no longer refused: it gets
 the synthesized default policy `private: false` + `hasGlobalAccess: true`, so it

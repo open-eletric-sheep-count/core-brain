@@ -440,4 +440,11 @@ export interface Engine {
    * (USER, 2026-11-19).
    */
   memoryTestSet(): string | null;
+  /**
+   * `injectionLog` from `config.json` (USER, 2026-12-03): when true, every automatic injection
+   * records what it carried — session, agent, and each memory with its scope and kind — in
+   * `<data root>/logs/injection.log`. Off by default; `CORE_BRAIN_INJECTION_LOG` overrides the file
+   * for one run, because an install rewrites `config.json` from the model.
+   */
+  injectionLog(): boolean;
 }

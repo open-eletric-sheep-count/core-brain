@@ -26,6 +26,12 @@
     }
   ],
   "memoriesPerContext": 5,
+  "injectionLog": false,
   "synthesisMinCosine": 0.9,
-  "synthesisWindowHours": 48
+  "synthesisWindowHours": 48,
+  "scoreDecay": {
+    "global": true,
+    "include": [],
+    "exclude": []
+  }
 }

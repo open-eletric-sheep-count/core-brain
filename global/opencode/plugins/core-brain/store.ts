@@ -43,6 +43,7 @@ import {
   countArchivedMemories,
   decayScores,
   retireExhausted,
+  type ScoreDecayScope,
   DREAM_MEMORY_STATUS,
   finishDreamRun,
   insertDreamMemory,
@@ -217,6 +218,33 @@ const DEFAULT_MEMORY_MAX_CHARS = 650;
  * night, and at zero it is retired — the number is a working-set budget, not a static rank.
  */
 const MEMORY_START_SCORE = 10;
+
+/**
+ * The kind a stored record gets when the caller names none (2026-12-10): every record carries
+ * `meta.type`, so the injection log and the ranking never meet an untyped record.
+ */
+const DEFAULT_MEMORY_KIND = "note";
+
+/** The caller's meta with `type` filled in when it is missing or blank. */
+function withKind(meta: Record<string, unknown> | undefined): Record<string, unknown> {
+  const kind = meta?.type;
+  if (typeof kind === "string" && kind.trim() !== "") return meta ?? {};
+  return { ...(meta ?? {}), type: DEFAULT_MEMORY_KIND };
+}
+
+/**
+ * Whether a query hit is a real match (2026-12-10): BM25 and the vector BOTH ranked it. A recall
+ * always fills `limit`, so a short vague text ("same thing") reaches the top-k of one leg for
+ * almost any query; such single-leg filler neither earns score nor enters the automatic block.
+ * Without a vector leg (`bm25-only`, `hybrid-degraded`) the lexical match alone is the evidence.
+ */
+export function isAgreedHit(
+  legs: { bm25: number | null; vector: number | null } | undefined,
+  mode: RecallMode,
+): boolean {
+  if (!legs || legs.bm25 === null) return false;
+  return mode !== "hybrid" || legs.vector !== null;
+}
 
 /**
  * PLACEHOLDER — the memory-quality gate (USER, 2026-11-19).
@@ -703,6 +731,37 @@ function readDreamPerDay(configPath: string | null): number {
 }
 
 /**
+ * `scoreDecay` from `config.json` (USER, 2026-12-10): which spaces lose the nightly point.
+ * `global` (default true) switches the shared space; `include` names the ONLY agents that decay,
+ * `exclude` the agents that never do. Filling both is ambiguous, so it is refused — at engine start
+ * (`createEngine` validates) and again at the decay, since the file is re-read on every use.
+ * No key = every space decays, the behaviour before the key existed.
+ */
+export function readScoreDecay(configPath: string | null): ScoreDecayScope {
+  const parsed = readConfigDocument(configPath);
+  const raw = parsed?.scoreDecay;
+  if (raw === undefined) return { global: true, include: [], exclude: [] };
+  const fail = (rule: string): never => {
+    throw new InvalidConfigurationError(`scoreDecay: ${rule}`);
+  };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) fail("must be an object");
+  const { global, include, exclude } = raw as Record<string, unknown>;
+  if (global !== undefined && typeof global !== "boolean") fail("'global' must be true or false");
+  const names = (key: string, value: unknown): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.some((name) => typeof name !== "string" || name.trim() === "")) {
+      return fail(`'${key}' must be a list of agent names`);
+    }
+    return value.map((name) => name.trim());
+  };
+  const scope = { global: global !== false, include: names("include", include), exclude: names("exclude", exclude) };
+  if (scope.include.length > 0 && scope.exclude.length > 0) {
+    fail("'include' and 'exclude' cannot both be filled — use one list");
+  }
+  return scope;
+}
+
+/**
  * The master switch (USER, 2026-11-22): `dreams` in `config.json`. OFF unless it is literally
  * `true` — the dream is experimental and spends tokens (a night can be ten sessions of synthesis),
  * so a store that nobody configured never dreams on its own. `dreamPerDay` still applies on top.
@@ -781,6 +840,25 @@ function readMemoryTestSet(configPath: string | null): string | null {
   const value = parsed.memoryTestSet;
   if (typeof value !== "string" || value.trim() === "") return null;
   return value.trim();
+}
+
+/**
+ * `injectionLog` from `config.json` (USER, 2026-12-03): the switch that records what the automatic
+ * layer carries and what it skips. Absent or false = silence, the community default — the USER does
+ * not want a log running all the time, only while he is working on the memory layer.
+ *
+ * <p>`CORE_BRAIN_INJECTION_LOG` wins over the file: an install rewrites `config.json` from the
+ * model, so the environment is the only switch that survives a reinstall.
+ */
+function readInjectionLog(configPath: string | null): boolean {
+  const override = process.env.CORE_BRAIN_INJECTION_LOG;
+  if (typeof override === "string" && override.trim() !== "") {
+    const value = override.trim().toLowerCase();
+    return value === "1" || value === "true" || value === "yes" || value === "on";
+  }
+  const parsed = readConfigDocument(configPath);
+  if (parsed === null) return false;
+  return parsed.injectionLog === true;
 }
 
 function loadPolicies(configPath: string | null): AgentPolicy[] {
@@ -1001,6 +1079,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
   const root = resolveDataRoot(options);
   const configPath = resolveConfigPath(options, root);
   const policies = loadPolicies(existsSync(configPath) ? configPath : null);
+  readScoreDecay(existsSync(configPath) ? configPath : null); // validated at init (§6.4)
 
   const policyByName = new Map<string, AgentPolicy>();
   for (const policy of policies) policyByName.set(policy.name, policy);
@@ -1074,7 +1153,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       agent: ns.kind === "global" ? "global" : policy.name,
       scope: ns.kind === "global" ? "global" : "agent",
       text: request.text,
-      meta: request.meta ?? {},
+      meta: withKind(request.meta),
       createdAt: now,
       updatedAt: now,
       score: MEMORY_START_SCORE,
@@ -1226,13 +1305,15 @@ export function createEngine(options: EngineOptions = {}): Engine {
     // A read that counts as a use. The automatic context injection reads with
     // `countRetrievals: false`: it was inflating the very ranking it is ranked
     // by, so the same five memories won every session forever (2026-11-19).
+    // A query recall credits only the hits both legs agreed on (`isAgreedHit`); a query-less
+    // listing is an explicit read of each record and still credits all of them.
     const countRetrievals = request.countRetrievals !== false;
     const dirty = new Set<string>();
     const results: RecallHit[] = [];
     for (const hit of ranked) {
       const found = byId.get(hit.id);
       if (!found) continue;
-      if (countRetrievals) {
+      if (countRetrievals && (query === null || isAgreedHit(hit.legs, mode))) {
         found.record.score = (Number(found.record.score) || 0) + 1;
         dirty.add(found.label);
       }
@@ -1649,7 +1730,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     // The night's accounting, at the END (USER, 2026-11-20): one point from every memory, then
     // everything at zero is retired, then the retired rows leave the live table for the history.
     // A night that failed changed nothing before this point, and this point still runs.
-    const decayed = decayScores(root);
+    const decayed = decayScores(root, 1, readScoreDecay(existsSync(configPath) ? configPath : null));
     const exhausted = retireExhausted(root);
     const archived = archiveRetiredMemories(root);
     appendDreamLog(
@@ -2762,5 +2843,6 @@ export function createEngine(options: EngineOptions = {}): Engine {
     resolvePolicy: requirePolicy,
     memoriesPerContext: () => readMemoriesPerContext(existsSync(configPath) ? configPath : null),
     memoryTestSet: () => readMemoryTestSet(existsSync(configPath) ? configPath : null),
+    injectionLog: () => readInjectionLog(existsSync(configPath) ? configPath : null),
   };
 }

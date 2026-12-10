@@ -10,6 +10,29 @@ Newest on top.
 > `context-inject` plugin pushes into every session once per version. This file stays the full
 > history; that one stays short and instructive on purpose.
 
+### Added — 2026-12-03 (core-brain — the memory layer can be watched: an opt-in injection log)
+
+- **The automatic block was invisible.** There was no way to answer "what did this session receive, and
+  what did it not receive?" — the only trace was one debug line with the character count.
+- **`injectionLog`** (boolean, default `false`) in `config.json`. `CORE_BRAIN_INJECTION_LOG` overrides
+  the file for one run, because an install rewrites `config.json` from the model — the environment is
+  the only switch that survives a reinstall.
+- **Resolved on every call**, never at init (`Engine.injectionLog()` in `types.ts`, `readInjectionLog` in
+  `store.ts`), so flipping the switch takes effect without restarting anything.
+- **`logInjection`** (`index.ts`) appends to `<data root>/logs/injection.log`, beside `timing.log`: one
+  header per injection (`session`, `agent`, `hook`, `memories=N`, optional `note`) and one line per
+  memory (`position`, `scope=global|agent`, `kind` from `meta.type`, `id`, `score`, 120-character preview).
+- **The silence is recorded too** — `not-opted-in`, `memoriesPerContext=0`, `recall-failed`,
+  `unchanged`, `agent-unknown` — so a session that received nothing is as visible as one that received
+  a full block.
+- **`collectBlock` returns records, not bare texts**, so scope and kind reach the log without a second
+  read of the store.
+- **Evidence:** `test/injection-log.selftest.mjs` (IJ1..IJ5) wired into `check.sh` as Suite C2 —
+  **5/5 PASS, exit 0**; the pre-existing automatic layer (`test/hooks.selftest.mjs`) unchanged at
+  **17 PASS + 1 SKIP (A4, declared UNKNOWN)**.
+- **Known gap, named:** the plugin has no `tools/crapper` target, so this change carries no CRAP or
+  coverage number.
+
 ### Changed — 2026-12-01 (core-brain — episodes and dreams move into `memory.db`)
 
 - **The store is no longer half file, half database.** Only the *memories* had been migrated; the

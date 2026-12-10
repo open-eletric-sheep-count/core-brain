@@ -929,12 +929,41 @@ export function countArchivedMemories(root: string): number {
 // forget one point from every memory, then stamp `retired_at` on everything at or below zero, then
 // archive. The archive sweep is what makes room; these two only decide who leaves.
 
-/** Every memory loses one point. Returns how many rows changed. */
-export function decayScores(root: string, amount = 1): number {
+/**
+ * The spaces the nightly decay reaches (USER, 2026-12-10): the global space when `global` is true,
+ * and the agents in `include` (only those) or every agent outside `exclude`. Both lists empty =
+ * every agent. Filling both is refused when the config is read, never resolved here.
+ */
+export interface ScoreDecayScope {
+  global: boolean;
+  include: string[];
+  exclude: string[];
+}
+
+/** Every memory in the scope loses `amount` points (no scope = every space). Returns how many rows changed. */
+export function decayScores(root: string, amount = 1, scope?: ScoreDecayScope): number {
   if (!sqliteEnabled()) return 0;
   const db = databaseFor(root);
-  const changed = db.prepare("UPDATE memories SET score = score - ? WHERE retired_at IS NULL").run(amount);
+  const { where, params } = decayScopeFilter(scope);
+  const changed = db
+    .prepare(`UPDATE memories SET score = score - ? WHERE retired_at IS NULL AND (${where})`)
+    .run(amount, ...params);
   return Number(changed.changes ?? 0);
+}
+
+/** The SQL filter of a decay scope over the `namespace` column (`global` | `agent:<name>`). */
+function decayScopeFilter(scope?: ScoreDecayScope): { where: string; params: string[] } {
+  if (!scope) return { where: "1 = 1", params: [] };
+  const list = scope.include.length > 0 ? scope.include : scope.exclude;
+  const marks = list.map(() => "?").join(", ");
+  const agents =
+    scope.include.length > 0
+      ? `namespace IN (${marks})`
+      : scope.exclude.length > 0
+        ? `namespace LIKE 'agent:%' AND namespace NOT IN (${marks})`
+        : "namespace LIKE 'agent:%'";
+  const where = scope.global ? `namespace = 'global' OR (${agents})` : agents;
+  return { where, params: list.map((name) => `agent:${name}`) };
 }
 
 /** Everything at or below zero is retired (a negative left by a bug retires too). Returns the count. */

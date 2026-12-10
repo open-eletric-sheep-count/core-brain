@@ -119,6 +119,21 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
+# --- 7b. Suite C2: the injection log (USER, 2026-12-03) ----------------------
+# `injectionLog` in config.json (off by default) records what the automatic layer carried — session,
+# agent, each memory with its scope and kind — and what it skipped. `CORE_BRAIN_INJECTION_LOG`
+# overrides the file. Own temp root, and it points CORE_BRAIN_HOME at it (rule 21).
+INJECTION_LOG="$CORE_BRAIN_HOME/injection.log"
+if ! run_script "$DIR/test/injection-log.selftest.mjs" "$INJECTION_LOG"; then
+  status=1
+fi
+cat "$INJECTION_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: injection log FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
 # --- 8. Suite D: the episodic timeline (Fatia 3, CONTRACT.md §10) -----------
 # TL1 episode / TL2 isolation / TL3 import / TL4 search by meaning / TL5
 # promote; TL6 SKIP (the backup mirror is UNKNOWN, another repo). RED until
@@ -179,6 +194,21 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
+# --- 10e. Suite F5: which spaces lose the nightly point ----------------------
+# USER design (2026-12-10): `scoreDecay` in config.json — `global` on/off, `include` (only these
+# agents) or `exclude` (every agent but these); both lists filled is refused at engine start.
+# SQLite-only suite: it deletes CORE_BRAIN_STORE itself to force the production backend.
+DECAY_LOG="$CORE_BRAIN_HOME/decay.log"
+if ! run_script "$DIR/test/score-decay.selftest.mjs" "$DECAY_LOG"; then
+  status=1
+fi
+cat "$DECAY_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: score-decay FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
 # --- 10c. Suite F3: a merge NEVER crosses a namespace ------------------------
 # USER rule (2026-11-20): one agent's memories become that agent's memory; two globals become one
 # global; and a global beside an agent memory is NOT duplication — both stay. Pinned so a refactor
@@ -233,4 +263,4 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
-echo "core-brain check.sh: matrix 13/13 + probes + hooks + timeline + dedupe + dedupe-semantic + dedupe-namespaces + history + profile + dream + insertions (CORE_BRAIN_HOME cleaned up)"
+echo "core-brain check.sh: matrix 13/13 + probes + hooks + timeline + dedupe + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions (CORE_BRAIN_HOME cleaned up)"

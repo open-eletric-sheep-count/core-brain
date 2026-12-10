@@ -64,6 +64,7 @@ const CONFIG_ROWS = [
   { name: "CBA_INJ3", hasGlobalAccess: true, private: false, inject: true },
   { name: "CBA_INJ4", hasGlobalAccess: true, private: false, inject: true },
   { name: "CBA_REFRESH", hasGlobalAccess: true, private: false, inject: true },
+  { name: "CBA_LEARN", hasGlobalAccess: true, private: false, inject: true },
   { name: "CBA_OFF1", hasGlobalAccess: true, private: false },
   { name: "CBA_OFF2", hasGlobalAccess: true, private: false },
 ];
@@ -392,6 +393,120 @@ await scenario(
 );
 
 // ===========================================================================
+// A2.f..A2.j — what the extraction path may store (2026-12-10). A record carries a durable
+// claim with a kind; a dialogue fragment or a raw voice transcript is not one. The inputs are
+// the literal texts found in the live store (`e sempre assim`, a `[msg N]` transcript).
+// ===========================================================================
+
+const CHATTER_A2 = "e sempre assim";
+const TRANSCRIPT_A2 =
+  "[msg 4240] Transcrição automática (pode conter erros) — porque aí no teste sempre vai ser " +
+  "com um AXS LEVEL alto para testes, entendeu?";
+
+await scenario(
+  "A2.f",
+  "a chatter fragment with a durable cue is not stored",
+  async () => {
+    const s = session("CBA_LEARN");
+    await requireHook("prompt")({ sessionID: s, prompt: { text: CHATTER_A2 } });
+    const recalled = await callTool(s, { op: "recall", from: "self", limit: 100 });
+    const count = learnedCount(recalled.results, CHATTER_A2);
+    assert(count === 0, `chatter must not be stored, got ${count}: ${textsOf(recalled.results)}`);
+  },
+);
+
+await scenario(
+  "A2.g",
+  "a raw [msg N] transcript is not stored",
+  async () => {
+    const s = session("CBA_LEARN");
+    await requireHook("prompt")({ sessionID: s, prompt: { text: TRANSCRIPT_A2 } });
+    const recalled = await callTool(s, { op: "recall", from: "self", limit: 100 });
+    const count = learnedCount(recalled.results, "AXS LEVEL");
+    assert(count === 0, `a transcript must not be stored, got ${count}: ${textsOf(recalled.results)}`);
+  },
+);
+
+await scenario(
+  "A2.h",
+  "only the durable sentence of a prompt is stored, not the whole prompt",
+  async () => {
+    const s = session("CBA_LEARN");
+    await requireHook("prompt")({
+      sessionID: s,
+      prompt: { text: "ok thanks. Always run the linter before every commit. see you" },
+    });
+    const recalled = await callTool(s, { op: "recall", from: "self", limit: 100 });
+    const learned = recalled.results.filter((hit) => hit.text.includes("linter"));
+    assert(learned.length === 1, `expected one learned record, got ${textsOf(learned)}`);
+    assert(
+      learned[0].text === "Always run the linter before every commit.",
+      `the record must be the durable sentence alone, got ${JSON.stringify(learned[0].text)}`,
+    );
+  },
+);
+
+await scenario(
+  "A2.i",
+  "a record learned by the extraction path always carries a kind (meta.type)",
+  async () => {
+    const s = session("CBA_LEARN");
+    await requireHook("prompt")({ sessionID: s, prompt: { text: "convention: always use deno" } });
+    const recalled = await callTool(s, { op: "recall", from: "self", limit: 100 });
+    const learned = recalled.results.find((hit) => hit.text.includes("deno"));
+    assert(learned, `the convention was not learned: ${textsOf(recalled.results)}`);
+    const kind = learned.meta && learned.meta.type;
+    assert(typeof kind === "string" && kind !== "", `meta.type must be set, got ${JSON.stringify(learned.meta)}`);
+  },
+);
+
+await scenario(
+  "A2.j",
+  "a tool store without meta.type still gets a kind",
+  async () => {
+    const s = session("CBA_LEARN");
+    const M = mark("untyped");
+    const stored = await callTool(s, { op: "store", text: M });
+    const recalled = await callTool(s, { op: "recall", from: "self", limit: 100 });
+    const hit = recalled.results.find((entry) => entry.id === stored.id);
+    const kind = hit && hit.meta && hit.meta.type;
+    assert(typeof kind === "string" && kind !== "", `meta.type must be set, got ${JSON.stringify(hit)}`);
+  },
+);
+
+// ===========================================================================
+// R1 — what a recall earns (2026-12-10). A recall fills `limit` even with records that only one
+// leg ranked; that filler used to earn +1 like a real match, so short vague texts ("same thing")
+// out-scored real rules. Only a hit both legs agreed on earns.
+// ===========================================================================
+
+await scenario(
+  "R1",
+  "a query recall credits +1 only to hits that BM25 and the vector agreed on",
+  async () => {
+    const s = session("CBA_LEARN");
+    await callTool(s, { op: "store", text: "commit the pnpm lockfile with every dependency change" });
+    for (const filler of ["same thing", "sounds good", "fine by me", "ok then", "let us see"]) {
+      await callTool(s, { op: "store", text: filler });
+    }
+    const request = { op: "recall", from: "self", query: "pnpm lockfile", limit: 20 };
+    const first = await callTool(s, request);
+    const second = await callTool(s, request);
+    const before = new Map(first.results.map((hit) => [hit.id, hit.score]));
+    const singleLeg = second.results.filter((hit) => hit.legs.bm25 === null || hit.legs.vector === null);
+    assert(singleLeg.length > 0, `the probe needs a single-leg hit: ${JSON.stringify(second.results)}`);
+    for (const hit of second.results) {
+      const agreed = hit.legs.bm25 !== null && hit.legs.vector !== null;
+      const delta = hit.score - before.get(hit.id);
+      assert(
+        delta === (agreed ? 1 : 0),
+        `${JSON.stringify(hit.text)} agreed=${agreed} earned ${delta}, expected ${agreed ? 1 : 0}`,
+      );
+    }
+  },
+);
+
+// ===========================================================================
 // A3 — compaction: carry + learn from the discarded (§9.5)
 // ===========================================================================
 
@@ -587,6 +702,13 @@ await scenario(
     const first = String(event.system[0]?.text ?? "");
     assert(first.includes("automatic memory context"), `not the memory block: ${first}`);
 
+    // The session's opening prompt keeps the ranking (USER, 2026-12-10); a later prompt is searched.
+    await requireHook("prompt")({ sessionID: s, prompt: { text: "bom dia" } });
+    await requireHook("context")(event);
+    assert(
+      String(event.system[0]?.text ?? "") === first,
+      "the opening prompt must keep the ranked block",
+    );
     await requireHook("prompt")({ sessionID: s, prompt: { text: "como está a regra do sglang?" } });
     await requireHook("context")(event);
     assert(

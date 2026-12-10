@@ -47,9 +47,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { InvalidConfigurationError, createEngine } from "./store.ts";
+import { InvalidConfigurationError, createEngine, isAgreedHit } from "./store.ts";
 import { appendMemoryCase, memoryCasePath } from "./memory-cases.ts";
-import type { CoreMemoryRequest, Engine, NamespaceTarget } from "./types.ts";
+import type { CoreMemoryRequest, Engine, NamespaceTarget, RecallMode } from "./types.ts";
 
 // ---------------------------------------------------------------------------
 // Structural slice of the V2 plugin context actually used.
@@ -672,6 +672,34 @@ const INJECT_MARKER = "core-brain:auto:v1";
 const LAST_PROMPTS = new Map<string, string>();
 
 /**
+ * The block each session's current turn already received (2026-12-10). The host fires `context`
+ * once per MODEL STEP, not once per USER turn, and hands every step a freshly rebuilt `system[]`
+ * (measured: one turn, 7 steps, 7 identical recalls). The block depends only on the query, so a
+ * step whose query matches the cached one carries the cached block instead of recalling again.
+ */
+const TURN_BLOCKS = new Map<string, { query: string; records: InjectedRecord[]; block: string }>();
+
+/**
+ * The prompt each session opened with (USER, 2026-12-10). A new session has no context yet, so its
+ * first turn is NOT searched by that prompt: it gets the strongest global records plus the
+ * strongest records of the agent (the store's ranking). Only a later, different prompt makes the
+ * block follow the subject.
+ */
+const OPENING_PROMPTS = new Map<string, string>();
+
+/** What the block is searched by: "" (the ranking) for the opening turn, the prompt afterwards. */
+function blockQuery(sessionID: string): string {
+  const prompt = LAST_PROMPTS.get(sessionID) ?? "";
+  if (prompt === "") return "";
+  const opening = OPENING_PROMPTS.get(sessionID);
+  if (opening === undefined) {
+    OPENING_PROMPTS.set(sessionID, prompt);
+    return "";
+  }
+  return prompt === opening ? "" : prompt;
+}
+
+/**
  * Cues that mark a statement as durable (plan §3.2 / D3: no junk memory).
  *
  * One list, two languages: the English cues came first, and the Portuguese ones
@@ -713,18 +741,46 @@ const DURABLE_CUES = [
 
 const DURABLE_CUE = new RegExp(`\\b(?:${DURABLE_CUES.join("|")})\\b`, "i");
 
+/** Cues that make a durable statement a convention rather than a personal preference. */
+const CONVENTION_CUE =
+  /\b(?:convention|standard|rule|convenção|convencao|padrão|padrao|regra|regras|proibido|obrigatório|obrigatorio)\b/i;
+
+/**
+ * A voice transcript pasted as a prompt (`[msg 4240] Transcrição automática ...`, 2026-12-10):
+ * it is the raw words of the USER, never a distilled claim, so it is never stored as-is.
+ */
+const TRANSCRIPT_MARK = /^\[msg \d+\]|transcri[cç][aã]o autom[aá]tica/i;
+
+/** Below this many words a sentence is a dialogue fragment ("e sempre assim"), not a claim. */
+const MIN_LEARNING_WORDS = 4;
+
+/** A sentence that states something durable: a cue, enough words, and not a question. */
+function isDurableClaim(sentence: string): boolean {
+  if (sentence.split(/\s+/).length < MIN_LEARNING_WORDS) return false;
+  if (sentence.endsWith("?")) return false;
+  return DURABLE_CUE.test(sentence);
+}
 
 /**
  * Extracts the durable statements from a USER prompt / a discarded message.
  * Read-only (it never mutates its input) and empty on ordinary chatter
- * (plan §7.1). The statement is kept whole so one prompt stores one record;
- * the dedupe key is `text + origin` (plan D7).
+ * (plan §7.1). Only the sentences that carry a durable claim are kept — never
+ * the whole prompt, never a raw transcript (2026-12-10); the dedupe key is
+ * `text + origin` (plan D7).
  */
 function extractLearnings(userText: string): string[] {
   const text = userText.trim();
-  if (text.length === 0) return [];
-  if (!DURABLE_CUE.test(text)) return [];
-  return [text];
+  if (text.length === 0 || TRANSCRIPT_MARK.test(text)) return [];
+  const sentences = text
+    .split(/(?<=[.!?;])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter(isDurableClaim);
+  return [...new Set(sentences)];
+}
+
+/** The kind (`meta.type`) of a learned statement: a convention, or the USER's preference. */
+function learningKind(text: string): string {
+  return CONVENTION_CUE.test(text) ? "convention" : "preference";
 }
 
 /** The recalled record texts, read defensively from a recall result. */
@@ -737,6 +793,57 @@ function recalledTexts(result: unknown): string[] {
     if (typeof text === "string" && text.trim()) texts.push(text);
   }
   return texts;
+}
+
+/** One memory the automatic block carried, with what the injection log has to name. */
+interface InjectedRecord {
+  id: string;
+  text: string;
+  scope: "global" | "agent";
+  kind: string;
+  score: number | null;
+}
+
+/**
+ * The recalled records, read defensively from a recall result.
+ *
+ * <p>`fallbackScope` labels a hit that does not say where it came from: the block asks the global
+ * and the agent space separately, so the caller already knows which half produced the hit.
+ * `agreedOnly` (a searched block) keeps only the hits both legs agreed on (`isAgreedHit`), so a
+ * query that matches nothing carries nothing instead of the leg's filler.
+ */
+function recalledRecords(
+  result: unknown,
+  fallbackScope: "global" | "agent",
+  agreedOnly: boolean,
+): InjectedRecord[] {
+  const { results, mode } = (result ?? {}) as { results?: unknown; mode?: RecallMode };
+  if (!Array.isArray(results)) return [];
+  const records: InjectedRecord[] = [];
+  for (const hit of results) {
+    const record = hit as {
+      id?: unknown;
+      text?: unknown;
+      scope?: unknown;
+      score?: unknown;
+      meta?: unknown;
+      legs?: { bm25: number | null; vector: number | null };
+    } | null;
+    const text = record?.text;
+    if (typeof text !== "string" || !text.trim()) continue;
+    if (agreedOnly && !isAgreedHit(record?.legs, mode ?? "hybrid")) continue;
+    const scope =
+      record?.scope === "global" || record?.scope === "agent" ? record.scope : fallbackScope;
+    const meta = record?.meta as { type?: unknown } | null;
+    records.push({
+      id: typeof record?.id === "string" ? record.id : "?",
+      text,
+      scope,
+      kind: typeof meta?.type === "string" ? meta.type : "—",
+      score: typeof record?.score === "number" ? record.score : null,
+    });
+  }
+  return records;
 }
 
 /** Reads a message's text from `content` (string) and/or `parts[].text`. */
@@ -782,6 +889,75 @@ function logTiming(line: string): void {
   } catch {
     /* the log is a convenience, never a reason to fail a hook */
   }
+}
+
+/**
+ * Records one injection when the switch is on (USER, 2026-12-03): one line per memory — scope, kind,
+ * id, score, a short preview — under a header that also names the empty case, so a session that
+ * received nothing is as visible as one that received a full block.
+ */
+function logInjection(
+  sessionID: string,
+  agentName: string,
+  hook: string,
+  records: InjectedRecord[],
+  note?: string,
+  query?: string,
+): void {
+  const stamp = new Date().toISOString();
+  const lines = [
+    `${stamp} inject session=${sessionID} agent=${agentName} hook=${hook} ` +
+      `memories=${records.length}${note ? ` note=${note}` : ""} ${queryField(query)}`,
+  ];
+  records.forEach((record, index) => {
+    const preview = record.text.replace(/\s+/g, " ").slice(0, 120);
+    lines.push(
+      `${stamp} memory session=${sessionID} agent=${agentName} hook=${hook} ` +
+        `position=${index + 1} scope=${record.scope} kind=${record.kind} ` +
+        `id=${record.id} score=${record.score ?? "?"} text="${preview}"`,
+    );
+  });
+  appendInjectionLog(lines);
+}
+
+/**
+ * Records a later step of the same turn (2026-12-10): the host fires `context` once per model
+ * step and rebuilds `system[]` each time, so the turn's block is carried again without a new
+ * recall. One line, no memory lines — the ids were already logged by the turn's `inject`.
+ */
+function logCarry(sessionID: string, agentName: string, memories: number): void {
+  appendInjectionLog([
+    `${new Date().toISOString()} carry session=${sessionID} agent=${agentName} hook=context ` +
+      `memories=${memories} note=same-turn`,
+  ]);
+}
+
+function appendInjectionLog(lines: string[]): void {
+  const root = process.env.CORE_BRAIN_HOME ?? `${os.homedir()}/.config/core-brain`;
+  try {
+    fs.mkdirSync(`${root}/logs`, { recursive: true });
+    fs.appendFileSync(`${root}/logs/injection.log`, `${lines.join("\n")}\n`);
+  } catch {
+    /* the log is a convenience, never a reason to fail a hook */
+  }
+}
+
+/** Secret-shaped spans a query preview must not carry: `key=value` credentials and long tokens. */
+const SECRET_ASSIGNMENT = /\b(password|passwd|senha|token|secret|api[_-]?key)\s*[:=]\s*\S+/gi;
+const SECRET_TOKEN = /\b[A-Za-z0-9+/_-]{32,}\b/g;
+const QUERY_PREVIEW_CHARS = 100;
+
+/** `query="<first 100 chars, one line, secrets redacted>"`, or `query=none` with no query. */
+function queryField(query?: string): string {
+  if (!query || query.trim() === "") return "query=none";
+  const preview = query
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/"/g, "'")
+    .replace(SECRET_ASSIGNMENT, "$1=[redacted]")
+    .replace(SECRET_TOKEN, "[redacted]")
+    .slice(0, QUERY_PREVIEW_CHARS);
+  return `query="${preview}"`;
 }
 
 // ---------------------------------------------------------------------------
@@ -939,6 +1115,16 @@ export default {
       }
     };
 
+    /** The injection log is OFF unless `config.json` says otherwise (USER, 2026-12-03). */
+    const logsInjection = (): boolean => {
+      if (!engine) return false;
+      try {
+        return engine.injectionLog() === true;
+      } catch {
+        return false;
+      }
+    };
+
 
     /**
      * Recalls texts, or `null` when the read itself failed.
@@ -984,7 +1170,7 @@ export default {
       agentName: string,
       perHalf: number,
       query?: string,
-    ): Promise<string[] | null> => {
+    ): Promise<InjectedRecord[] | null> => {
       if (!engine) return null;
       const startedAt = Date.now();
       try {
@@ -1008,13 +1194,17 @@ export default {
             ...extra,
           }),
         ]);
-        const texts = [...recalledTexts(globalResult), ...recalledTexts(ownResult)];
+        const searched = "query" in extra;
+        const records = [
+          ...recalledRecords(globalResult, "global", searched),
+          ...recalledRecords(ownResult, "agent", searched),
+        ];
         logTiming(
           `collectBlock agent=${agentName} perHalf=${perHalf} ` +
             `query=${query && query.trim() !== "" ? "yes" : "no"} ms=${Date.now() - startedAt} ` +
-            `memories=${texts.length}`,
+            `memories=${records.length}`,
         );
-        return texts;
+        return records;
       } catch (error) {
         debugLog(`block recall failed for agent=${agentName}: ${describeError(error)}`);
         return null;
@@ -1062,7 +1252,7 @@ export default {
       const stored = await engine.invoke(agentName, {
         op: "store",
         text,
-        meta: { origin, dedupeKey: `${text}\n${origin}` },
+        meta: { origin, type: learningKind(text), dedupeKey: `${text}\n${origin}` },
       });
       const id = (stored as { id?: unknown } | null)?.id;
       debugLog(
@@ -1077,24 +1267,60 @@ export default {
         const sessionID = event?.sessionID;
         if (typeof sessionID !== "string" || !sessionID) return;
         const agentName = await resolveSessionAgent(ctx, sessionID);
-        if (!agentName) return;
-        if (!isOptedIn(agentName)) return; // gate BEFORE the recall
+        const logging = logsInjection();
+        if (!agentName) {
+          if (logging) logInjection(sessionID, "?", "context", [], "agent-unknown");
+          return;
+        }
+        if (!isOptedIn(agentName)) {
+          // gate BEFORE the recall
+          if (logging) logInjection(sessionID, agentName, "context", [], "not-opted-in");
+          return;
+        }
         // Two halves plus the question (USER, 2026-11-20: switched back on — with the SQLite store
         // the block costs 70 ms, not the 17.5 s that had justified switching it off).
         const hookStartedAt = Date.now();
         const perHalf = engine ? engine.memoriesPerContext() : 5;
-        if (perHalf <= 0) return;
-        const texts = await collectBlock(agentName, perHalf, LAST_PROMPTS.get(sessionID));
+        if (perHalf <= 0) {
+          if (logging) logInjection(sessionID, agentName, "context", [], "memoriesPerContext=0");
+          return;
+        }
+        const query = blockQuery(sessionID);
+        const turn = TURN_BLOCKS.get(sessionID);
+        if (turn && turn.query === query) {
+          // A later step of the same turn: same query, same block — carry it, no new recall.
+          if (turn.records.length > 0) injectBlock(event, turn.block);
+          if (logging) logCarry(sessionID, agentName, turn.records.length);
+          return;
+        }
+        const records = await collectBlock(agentName, perHalf, query);
         logTiming(
           `contextHook agent=${agentName} ms=${Date.now() - hookStartedAt} ` +
-            `memories=${texts === null ? "fail" : texts.length}`,
+            `memories=${records === null ? "fail" : records.length}`,
         );
-        if (texts === null) return;
-        const block = composeContextBlock(texts, agentName);
+        if (records === null) {
+          if (logging) logInjection(sessionID, agentName, "context", [], "recall-failed", query);
+          return;
+        }
+        const block = composeContextBlock(
+          records.map((record) => record.text),
+          agentName,
+        );
+        TURN_BLOCKS.set(sessionID, { query, records, block });
+        if (records.length === 0) {
+          // A query nothing agreed with carries nothing — not an empty header pretending.
+          if (logging) logInjection(sessionID, agentName, "context", [], "no-match", query);
+          return;
+        }
+        if (logging) {
+          logInjection(sessionID, agentName, "context", records, query ? undefined : "cold-start", query);
+        }
         if (injectBlock(event, block)) {
           debugLog(
             `inject: session=${sessionID} agent=${agentName} chars=${block.length}`,
           );
+        } else if (logging) {
+          logInjection(sessionID, agentName, "context", [], "unchanged");
         }
       } catch (error) {
         console.error(`${LOG_TAG} context hook failed:`, error);
@@ -1133,25 +1359,49 @@ export default {
         const sessionID = event?.sessionID;
         if (typeof sessionID !== "string" || !sessionID) return;
         const agentName = await resolveSessionAgent(ctx, sessionID);
-        if (!agentName) return;
-        if (!isOptedIn(agentName)) return;
+        const logging = logsInjection();
+        if (!agentName) {
+          if (logging) logInjection(sessionID, "?", "compaction", [], "agent-unknown");
+          return;
+        }
+        if (!isOptedIn(agentName)) {
+          if (logging) logInjection(sessionID, agentName, "compaction", [], "not-opted-in");
+          return;
+        }
         // The SAME shape as the session start (USER, 2026-11-20): the same two halves, the same
         // `memoriesPerContext`, and the SAME question — the USER's last message — so the carried
         // block describes the live subject and not an old snapshot.
         const carryPerHalf = engine ? engine.memoriesPerContext() : 5;
-        if (carryPerHalf <= 0) return;
+        if (carryPerHalf <= 0) {
+          if (logging) logInjection(sessionID, agentName, "compaction", [], "memoriesPerContext=0");
+          return;
+        }
         const carryStartedAt = Date.now();
-        const texts = await collectBlock(agentName, carryPerHalf, LAST_PROMPTS.get(sessionID));
+        const carryQuery = LAST_PROMPTS.get(sessionID);
+        const records = await collectBlock(agentName, carryPerHalf, carryQuery);
         logTiming(
           `compactionHook agent=${agentName} ms=${Date.now() - carryStartedAt} ` +
-            `memories=${texts === null ? "fail" : texts.length}`,
+            `memories=${records === null ? "fail" : records.length}`,
         );
-        if (texts !== null) {
-          const block = composeContextBlock(texts, agentName);
+        if (records === null) {
+          if (logging) {
+            logInjection(sessionID, agentName, "compaction", [], "recall-failed", carryQuery);
+          }
+        } else {
+          if (logging) {
+            const note = carryQuery ? undefined : "cold-start";
+            logInjection(sessionID, agentName, "compaction", records, note, carryQuery);
+          }
+          const block = composeContextBlock(
+            records.map((record) => record.text),
+            agentName,
+          );
           if (injectBlock(event, block)) {
             debugLog(
               `compaction hook: carried agent=${agentName} chars=${block.length}`,
             );
+          } else if (logging) {
+            logInjection(sessionID, agentName, "compaction", [], "unchanged");
           }
         }
         const discarded = new Set(messageTexts(event?.messages));
