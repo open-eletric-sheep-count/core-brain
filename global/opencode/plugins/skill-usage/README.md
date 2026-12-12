@@ -20,7 +20,7 @@ Append-only, no database, no network, no dependency. The first-seen date is the 
 ## Report
 
 ```bash
-node report.mjs            # table: skill · visto desde · usos · último uso, plus the never used
+node report.mjs            # table: skill · first seen · uses · last used, plus the never used
 node report.mjs --json     # the same, machine-readable
 node report.mjs --skills ~/.config/opencode/skills
 ```

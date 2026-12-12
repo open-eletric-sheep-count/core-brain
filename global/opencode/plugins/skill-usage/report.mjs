@@ -75,16 +75,16 @@ if (process.argv.includes("--json")) {
   console.log(JSON.stringify(rows, null, 1));
 } else {
   const width = Math.max(5, ...rows.map((row) => row.skill.length));
-  console.log(`${"skill".padEnd(width)}  visto desde  usos  ultimo uso`);
+  console.log(`${"skill".padEnd(width)}  first seen  uses  last used`);
   console.log("-".repeat(width + 36));
   for (const row of rows) {
     console.log(
-      `${row.skill.padEnd(width)}  ${row.firstSeen.padEnd(11)}  ${String(row.uses).padStart(4)}  ${row.lastUsed}`,
+      `${row.skill.padEnd(width)}  ${row.firstSeen.padEnd(10)}  ${String(row.uses).padStart(4)}  ${row.lastUsed}`,
     );
   }
   const never = rows.filter((row) => row.uses === 0).map((row) => row.skill);
   console.log(
-    `\n${rows.length} skills · ${rows.reduce((sum, row) => sum + row.uses, 0)} usos · ` +
-      `${never.length} nunca usadas${never.length ? ": " + never.join(", ") : ""}`,
+    `\n${rows.length} skills · ${rows.reduce((sum, row) => sum + row.uses, 0)} uses · ` +
+      `${never.length} never used${never.length ? ": " + never.join(", ") : ""}`,
   );
 }
