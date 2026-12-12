@@ -1,0 +1,5 @@
+{
+  "sources": ["~/.config/opencode/skills"],
+  "intervalSeconds": 30,
+  "note": "Default for this public repository: the installed mirror only. A private overlay replaces this file with the folders that repository actually uses (see the project-generator copy)."
+}
