@@ -98,6 +98,31 @@ function record(skill: string, session: string): void {
   }
 }
 
+/**
+ * Whether an agent should be reminded that skills are searchable.
+ *
+ * The USER's design (2026-12-12): any action that is not using a skill restarts a clock; thirty minutes
+ * without a search or a load means the session may have drifted away from knowing the gateway exists.
+ * Only ACTIVE sessions are reminded — waking a session that has been idle for hours is noise.
+ *
+ * Pure and exported so the rule can be tested without waiting half an hour.
+ */
+export function shouldRemind(
+  state: { lastActivity: number; lastSkillUse: number; lastReminder: number },
+  now: number,
+  options: { afterMinutes: number; activeMinutes: number },
+): boolean {
+  const after = options.afterMinutes * 60_000;
+  const active = options.activeMinutes * 60_000;
+  if (now - state.lastActivity > active) return false;
+  if (now - state.lastSkillUse < after) return false;
+  if (now - state.lastReminder < after) return false;
+  return true;
+}
+
+const REMINDER_TEXT =
+  "[skill-usage] Skills are searchable — call skills_search before loading one; it returns the name, the description and the path.";
+
 export default {
   id: "opencode-skill-usage",
 
@@ -108,19 +133,53 @@ export default {
     // gets its date, which is what makes «never used» answerable later.
     rememberFirstSeen();
 
-    if (ctx.tool?.hook === undefined) return () => {};
+    const clocks = new Map<string, { lastActivity: number; lastSkillUse: number; lastReminder: number }>();
+    const clockFor = (session: string) => {
+      const found = clocks.get(session);
+      if (found) return found;
+      const fresh = { lastActivity: Date.now(), lastSkillUse: Date.now(), lastReminder: 0 };
+      clocks.set(session, fresh);
+      return fresh;
+    };
 
-    await ctx.tool.hook("execute.before", async (event) => {
-      try {
-        if ((event.tool ?? "") !== "skill") return;
-        const skill = skillName(event.input);
-        if (skill.length === 0) return;
-        record(skill, event.sessionID ?? "");
-      } catch {
-        // Never throw into the tool call: a diary that breaks the work is worse than no diary.
+    if (ctx.tool?.hook !== undefined) {
+      await ctx.tool.hook("execute.before", async (event) => {
+        try {
+          const session = event.sessionID ?? "";
+          if (session.length === 0) return;
+          const clock = clockFor(session);
+          clock.lastActivity = Date.now();
+          if ((event.tool ?? "") === "skill") {
+            const skill = skillName(event.input);
+            if (skill.length > 0) record(skill, session);
+            clock.lastSkillUse = Date.now();
+          }
+        } catch {
+          // Never throw into the tool call: a diary that breaks the work is worse than no diary.
+        }
+      });
+    }
+
+    // One timer for the whole machine, not one per session: it only reads the clocks.
+    const options = { afterMinutes: 30, activeMinutes: 10 };
+    const timer = setInterval(() => {
+      const synthetic = ctx.session?.synthetic;
+      if (typeof synthetic !== "function") return;
+      const now = Date.now();
+      for (const [session, clock] of clocks) {
+        if (!shouldRemind(clock, now, options)) continue;
+        clock.lastReminder = now;
+        void synthetic({
+          sessionID: session,
+          resume: false,
+          metadata: { source: "skill-usage", kind: "reminder" },
+          text: REMINDER_TEXT,
+        }).catch(() => {});
       }
-    });
+    }, 60_000);
+    // The host may live for days; the timer must not keep the process alive on its own.
+    if (typeof timer.unref === "function") timer.unref();
 
-    return () => {};
+    return () => clearInterval(timer);
   },
 };

@@ -29,14 +29,36 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
+
+/** The plugin's own folder: the default place a `script` schedule runs in. */
+const PLUGIN_DIR = path.dirname(new URL(import.meta.url).pathname);
 
 export interface Schedule {
   /** Stable id: it is the state key, so renaming it schedules a new run. */
   id: string;
-  /** How often it fires, in minutes (positive, finite). */
-  everyMinutes: number;
+  /**
+   * What one run does.
+   *
+   * - `prompt` (the default, for every existing entry): creates a session and sends `prompt` into it.
+   * - `script`: runs `command` on this machine, with no session at all.
+   *
+   * The split exists because the two jobs are not the same thing (USER, 2026-12-12, the Unix rule):
+   * a periodic rescan of a folder is a script and has no business opening an agent session.
+   */
+  type?: "prompt" | "script";
+  /** How often it fires, in seconds (positive, finite). `everyMinutes` still works: ×60. */
+  everySeconds?: number;
+  /** Legacy interval in minutes; converted to seconds when `everySeconds` is absent. */
+  everyMinutes?: number;
   /** The text handed to the new session; `{idleHours}` and `{timestamp}` are substituted. */
-  prompt: string;
+  prompt?: string;
+  /** For `type: "script"`: the command line to run, through the shell, in `cwd`. */
+  command?: string;
+  /** For `type: "script"`: directory the command runs in. Absent = the plugin's own folder. */
+  cwd?: string;
+  /** For `type: "script"`: killed after this many seconds. Default 60. */
+  timeoutSeconds?: number;
   /** Off unless true — a schedule without this flag never runs. */
   enabled?: boolean;
   /** Session title; the default template is `session-{timestamp}`. */
@@ -233,12 +255,24 @@ export function passLine(session: SessionRow, digest: SessionDigest, deleted: bo
 function validSchedule(value: unknown): value is Schedule {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
-  return (
-    typeof row.id === "string" && row.id.trim() !== "" &&
-    typeof row.prompt === "string" && row.prompt.trim() !== "" &&
-    typeof row.everyMinutes === "number" &&
-    Number.isFinite(row.everyMinutes) && row.everyMinutes > 0
-  );
+  const idOk = typeof row.id === "string" && row.id.trim() !== "";
+  const kind = row.type === "script" ? "script" : "prompt";
+  const intervalOk =
+    (typeof row.everySeconds === "number" && Number.isFinite(row.everySeconds) && row.everySeconds > 0) ||
+    (typeof row.everyMinutes === "number" && Number.isFinite(row.everyMinutes) && row.everyMinutes > 0);
+  if (!idOk || !intervalOk) return false;
+  // Each kind answers for its own payload: a prompt must carry text, a script must carry a command.
+  return kind === "script"
+    ? typeof row.command === "string" && row.command.trim() !== ""
+    : typeof row.prompt === "string" && row.prompt.trim() !== "";
+}
+
+/** The interval of a schedule in seconds: `everySeconds` wins, legacy minutes are converted. */
+export function intervalSeconds(schedule: Schedule): number {
+  if (typeof schedule.everySeconds === "number" && Number.isFinite(schedule.everySeconds) && schedule.everySeconds > 0) {
+    return schedule.everySeconds;
+  }
+  return (schedule.everyMinutes ?? 0) * 60;
 }
 
 /** Reads the config document; invalid rows are reported and dropped, never guessed. */
@@ -249,10 +283,18 @@ export function parseConfig(raw: unknown): CrontabConfig {
   if (Array.isArray(doc.schedules)) {
     for (const row of doc.schedules) {
       if (validSchedule(row)) {
+        const kind = row.type === "script" ? "script" : "prompt";
         schedules.push({
           id: row.id.trim(),
-          everyMinutes: row.everyMinutes,
-          prompt: row.prompt,
+          type: kind,
+          everySeconds: intervalSeconds(row as Schedule),
+          prompt: typeof row.prompt === "string" ? row.prompt : undefined,
+          command: typeof row.command === "string" ? row.command.trim() : undefined,
+          cwd: typeof row.cwd === "string" && row.cwd.trim() !== "" ? row.cwd.trim() : undefined,
+          timeoutSeconds:
+            typeof row.timeoutSeconds === "number" && Number.isFinite(row.timeoutSeconds) && row.timeoutSeconds > 0
+              ? row.timeoutSeconds
+              : 60,
           enabled: row.enabled === true,
           title: typeof row.title === "string" ? row.title : undefined,
           agent: typeof row.agent === "string" && row.agent.trim() !== "" ? row.agent.trim() : undefined,
@@ -292,7 +334,7 @@ export function dueSchedules(
     if (schedule.enabled !== true) return false;
     const last = Date.parse(state[schedule.id] ?? "");
     if (Number.isNaN(last)) return true;
-    return now - last >= schedule.everyMinutes * 60_000;
+    return now - last >= intervalSeconds(schedule) * 1000;
   });
 }
 
@@ -432,6 +474,9 @@ export async function reapFinished(config: CrontabConfig, now: number): Promise<
 }
 
 async function fire(schedule: Schedule, config: CrontabConfig, state: Record<string, string>): Promise<boolean> {
+  if (schedule.type === "script") {
+    return runScript(schedule, state);
+  }
   const credentials = serviceCredentials();
   if (!credentials) {
     console.warn(`${LOG} ${schedule.id}: no service credentials — nothing sent`);
@@ -472,6 +517,76 @@ async function fire(schedule: Schedule, config: CrontabConfig, state: Record<str
   writeJson(STATE_FILE, state);
   console.log(`${LOG} ${schedule.id}: fired into ${title} (${sessionID}), idle ${idle.toFixed(1)} h`);
   return true;
+}
+
+/**
+ * Runs one `type: "script"` schedule: a command on this machine, no session, no agent.
+ *
+ * The rule it follows (USER, 2026-12-12, the Unix rule): the crontab keeps time and nothing else, so a
+ * periodic rescan of a folder is a command and must not cost a session. The run is bounded by
+ * `timeoutSeconds`, its exit code is logged, and the state is written whether it succeeded or not —
+ * a command that fails every time must not turn into a busy loop.
+ *
+ * One run per schedule at a time: a command slower than its interval would otherwise pile up copies of
+ * itself. The guard is `running`, held for the duration.
+ */
+const running = new Set<string>();
+
+async function runScript(schedule: Schedule, state: Record<string, string>): Promise<boolean> {
+  if (running.has(schedule.id)) {
+    console.log(`${LOG} ${schedule.id}: still running — this run is skipped`);
+    return false;
+  }
+  if (typeof schedule.command !== "string" || schedule.command.trim() === "") {
+    console.warn(`${LOG} ${schedule.id}: no command to run`);
+    return false;
+  }
+  running.add(schedule.id);
+  const startedAt = Date.now();
+  try {
+    const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => {
+      const child = spawn(schedule.command as string, {
+        cwd: schedule.cwd ?? PLUGIN_DIR,
+        shell: true,
+        env: process.env,
+        stdio: "ignore",
+      });
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // a child that cannot be killed is reported by the exit path
+        }
+        resolve({ code: 124, timedOut: true });
+      }, (schedule.timeoutSeconds ?? 60) * 1000);
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        resolve({ code, timedOut: false });
+      });
+      child.on("error", () => {
+        clearTimeout(timer);
+        resolve({ code: 127, timedOut: false });
+      });
+    });
+    const took = ((Date.now() - startedAt) / 1000).toFixed(1);
+    state[schedule.id] = new Date().toISOString();
+    writeJson(STATE_FILE, state);
+    if (result.timedOut) {
+      console.warn(`${LOG} ${schedule.id}: script killed after ${took}s (timeout ${schedule.timeoutSeconds ?? 60}s)`);
+      return false;
+    }
+    if (result.code !== 0) {
+      console.warn(`${LOG} ${schedule.id}: script exited ${result.code} in ${took}s`);
+      return false;
+    }
+    console.log(`${LOG} ${schedule.id}: script ok in ${took}s`);
+    return true;
+  } catch (failure) {
+    console.warn(`${LOG} ${schedule.id}: script failed to start (${String(failure)})`);
+    return false;
+  } finally {
+    running.delete(schedule.id);
+  }
 }
 
 /**

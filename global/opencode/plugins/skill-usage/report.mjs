@@ -21,8 +21,27 @@ function argument(name, fallback) {
 }
 
 const SKILLS_DIR = argument("--skills", join(homedir(), ".config", "opencode", "skills"));
+/** The gateway's index: the skills that exist now that they no longer live in the home. */
+const GATEWAY_INDEX = join(STATE_DIR, "skills-index.json");
 
+/**
+ * The skills that exist, in the order of trust: the gateway's index first, the folder second.
+ *
+ * Since 2026-12-12 the skills live in the repositories and the home no longer holds them (the skill
+ * tool reads the repo paths directly). The report has to follow the same list as the gateway, or
+ * «never used» would be answered against an empty folder — the report would lose half its meaning
+ * exactly when the skills moved (USER, 2026-12-12).
+ */
 function installed() {
+  try {
+    if (existsSync(GATEWAY_INDEX)) {
+      const index = JSON.parse(readFileSync(GATEWAY_INDEX, "utf8"));
+      const ids = (index.skills ?? []).map((skill) => skill.id).filter(Boolean);
+      if (ids.length > 0) return ids;
+    }
+  } catch {
+    // fall through to the folder
+  }
   if (!existsSync(SKILLS_DIR)) return [];
   return readdirSync(SKILLS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())

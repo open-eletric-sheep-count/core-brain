@@ -36,6 +36,16 @@ node report.mjs --skills ~/.config/opencode/skills
 **On by default** (the USER's suggestion, 2026-12-12): knowing what is used is what lets him delete
 what is not. Only an explicit `false` turns it off; a missing or broken file never silences it.
 
+## Reminder — skills are searchable
+
+Any action that is not using a skill restarts a clock. **30 minutes** without a search or a load, in a
+session that is **active** (activity within the last 10 minutes), and the plugin injects one short line:
+`Skills are searchable — call skills_search before loading one`.
+
+- Using a skill resets the clock, and a reminder restarts it with it — **once per window**, never a nag.
+- An idle session is not woken: a reminder nobody is there to read is noise.
+- It rides `session.synthetic`, the channel the host actually delivers into the session.
+
 ## Installed by
 
 `core-brain`'s installer copies `global/opencode/` (this folder included) into the mirror, so the

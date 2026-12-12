@@ -139,6 +139,30 @@ beside the memory database.
 
 Contract, details and configuration: [`global/opencode/plugins/skill-usage/`](global/opencode/plugins/skill-usage/).
 
+### 2.2 Skill gateway — `skill-gateway`
+
+An **index of your own skills**, kept current by a watcher that rescans the configured folders every
+30 seconds: new skills appear, deleted ones disappear, and the file is only rewritten when something
+changed. Agents can then **ask** which skill fits a task instead of every description being injected
+into every context.
+
+Installing the plugin is enough — it starts the watcher by itself, and **only one**: the lock and its PID
+stop a second session from starting a second copy. Nothing leaves the machine.
+
+**Where it looks** is configuration, not code: `plugins/skill-gateway/config.json` → `sources` (folders,
+first wins) and `intervalSeconds`. This public repository ships the default — `~/.config/opencode/skills`.
+A private overlay replaces that file; pointing `sources` at one shared folder (for example
+`~/.config/skills`, used by OpenCode, Codex and anything else) makes one skills library serve every
+application, with no restart: the change lands within `intervalSeconds`.
+
+**Access is focus, not security.** The same file can name, per skill, the **agents** that may see it
+(`skills.<id>.agents`); a skill absent from that map belongs to everyone, so a fresh install restricts
+nothing. It shapes what the gateway **shows and loads** — it does not stop an agent that insists, since
+the `SKILL.md` is still readable and the `skill` tool still loads it. A real block is a `permissions`
+decision in `opencode.json`, and it is the USER's.
+
+Contract, details and configuration: [`global/opencode/plugins/skill-gateway/`](global/opencode/plugins/skill-gateway/).
+
 The [Codex adapter](global/codex/adapters/context-inject/README.md) uses native
 `SessionStart` and `SubagentStart` hooks with the original file-loading engine.
 Install it independently with `bash install.sh --host codex --context-inject-only`.

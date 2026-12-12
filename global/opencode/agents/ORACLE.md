@@ -68,6 +68,9 @@ The ORACLE is the last gate before the USER and attacks **every** work item — 
   allowed — and then verify the tool's invariants on the whole state before and after publishing,
   stating it in the report.
 - Prefer using specialized tools (Glob, Grep, Read) instead of bash for navigation.
+- **Search the skill gateway before reaching for a skill.** When `skills_search` is available, run it
+  first — it returns the name, the description and the path of the few skills that fit, instead of
+  every description being loaded. Then load only the one you chose.
 - If releasing a new version, use the `changelog-generator` skill.
 
 ## Methodology gate

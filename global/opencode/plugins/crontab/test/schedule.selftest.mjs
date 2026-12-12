@@ -18,6 +18,7 @@
 
 import {
   parseConfig,
+  intervalSeconds,
   dueSchedules,
   formatTimestamp,
   titleFor,
@@ -169,6 +170,31 @@ check("the log line keeps the error and the delete outcome",
   line);
 check("a clean pass logs its last words", passLine(rows[0], { errors: [], lastText: "nada para sonhar esta noite" }, false, base).includes("nada para sonhar"),
   "last text lost");
+
+// 15. seconds, and the two kinds of schedule (USER, 2026-12-12)
+const kinds = parseConfig({
+  enabled: true,
+  schedules: [
+    { id: "scan", type: "script", everySeconds: 30, command: "node x.mjs", enabled: true },
+    { id: "old", everyMinutes: 2, prompt: "legacy row", enabled: true },
+    { id: "script-without-command", type: "script", everySeconds: 10, enabled: true },
+    { id: "prompt-without-text", type: "prompt", everySeconds: 10, enabled: true },
+  ],
+});
+check("a script row is kept and a script without a command is dropped",
+  kinds.schedules.some((row) => row.id === "scan") && !kinds.schedules.some((row) => row.id === "script-without-command"),
+  JSON.stringify(kinds.schedules.map((row) => row.id)));
+check("a prompt without text is dropped too",
+  !kinds.schedules.some((row) => row.id === "prompt-without-text"), "invalid prompt row survived");
+check("everySeconds is the interval, and legacy minutes are converted",
+  intervalSeconds(kinds.schedules[0]) === 30 && intervalSeconds(kinds.schedules[1]) === 120,
+  `${intervalSeconds(kinds.schedules[0])} / ${intervalSeconds(kinds.schedules[1])}`);
+check("due is counted in seconds, not minutes",
+  dueSchedules(kinds, { scan: new Date(base - 31_000).toISOString(), old: new Date(base - 119_000).toISOString() }, base)
+    .some((row) => row.id === "scan") &&
+  !dueSchedules(kinds, { scan: new Date(base - 31_000).toISOString(), old: new Date(base - 119_000).toISOString() }, base)
+    .some((row) => row.id === "old"),
+  "seconds were not honoured");
 
 console.log(failures === 0 ? "CRONTAB OK" : `CRONTAB FAILED (${failures})`);
 process.exitCode = failures === 0 ? 0 : 1;

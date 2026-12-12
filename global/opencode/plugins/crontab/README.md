@@ -1,8 +1,12 @@
 # crontab
 
-Scheduled prompts: a list of `{ id, everyMinutes, prompt }` entries, each one fired into a fresh
-OpenCode session when its interval is due. It exists on its own so the mechanism can be tested
-without memory, dreams or any other feature attached (USER, 2026-11-18).
+The machine's **single clock**: a list of schedules, each one firing when its interval is due. A
+schedule is one of two kinds — a **prompt** fired into a fresh OpenCode session, or a **script** run on
+this machine with no session at all.
+
+It exists on its own so the mechanism can be tested without memory, dreams or any other feature
+attached (USER, 2026-11-18), and — since 2026-12-12 — so **no other plugin carries its own timer**: a
+plugin that needs something done on a rhythm declares a schedule here. One timer, many users.
 
 ## Config
 
@@ -14,9 +18,13 @@ without memory, dreams or any other feature attached (USER, 2026-11-18).
   "tickSeconds": 30,
   "schedulerPrefixes": ["dream-", "session-", "crontab:"],
   "schedules": [
-    { "id": "test-ok", "everyMinutes": 1, "enabled": false,
+    { "id": "test-ok", "type": "prompt", "everySeconds": 60, "enabled": false,
       "title": "dream-{timestamp}",
-      "prompt": "Answer with the single word OK. Do not use tools." }
+      "prompt": "Answer with the single word OK. Do not use tools." },
+    { "id": "skills-index", "type": "script", "everySeconds": 30, "enabled": false,
+      "command": "node skill-gateway.mjs build",
+      "cwd": "~/.config/opencode/plugins/skill-gateway",
+      "timeoutSeconds": 45 }
   ]
 }
 ```
@@ -25,7 +33,15 @@ without memory, dreams or any other feature attached (USER, 2026-11-18).
   own `enabled` are true.
 - **`tickSeconds`** — how often the due check runs (floor 5, default 30). **The config is re-read on
   every tick**, so enabling a schedule works without restarting the host.
-- **`everyMinutes`** — interval counted from the last successful run (state file), not from boot.
+- **`type`** — `prompt` (default when absent, so every existing entry keeps working) or `script`.
+- **`everySeconds`** — interval counted from the last run (state file), not from boot. **Seconds, not
+  minutes**: a rescan of a folder every 30 seconds has no minutes to express itself in.
+  `everyMinutes` still works and is converted (×60) when `everySeconds` is absent.
+- **`prompt`** — for `type: "prompt"`: the text handed to the session.
+- **`command`** — for `type: "script"`: the command line, run through the shell.
+- **`cwd`** — for `type: "script"`: where it runs. Absent = this plugin's own folder.
+- **`timeoutSeconds`** — for `type: "script"`: killed after this long, default 60. A script slower than
+  its interval is never started twice at once; the overlapping run is skipped and logged.
 - **`minIdleHours`** (per schedule, optional) — a pass that would fire before the machine has rested
   this long creates **no session**: it records the attempt and logs `skipped`, so it is re-evaluated
   on the next interval, never on every tick. Absent or 0 = no gate.

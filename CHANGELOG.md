@@ -5,6 +5,44 @@ Newest on top.
 
 ## [Unreleased]
 
+- **The crontab became the machine's single clock — seconds, and two kinds of schedule (2026-12-12).**
+  On the USER's rule that each plugin does one thing well, no other plugin keeps its own timer: the
+  gateway's 30-second rescan is now a `type: "script"` schedule here, and its watcher, its lock and its
+  spawn are gone. Changes: **`everySeconds`** (seconds, not minutes — a 30-second job has no minutes to
+  express itself in; legacy `everyMinutes` is converted ×60), **`type`** (`prompt` by default so every
+  existing entry keeps working, or `script` with `command`, `cwd`, `timeoutSeconds`), **no session for a
+  script** (a folder rescan has no business costing an agent), **one run at a time** (a script slower
+  than its interval is skipped and logged, never stacked), and each run logs its exit code and duration.
+  **Proof:** `node test/schedule.selftest.mjs` → `CRONTAB OK` with four new cases (script without a
+  command dropped, prompt without text dropped, `everySeconds`/legacy conversion, due counted in
+  seconds); the earlier fourteen cases still pass.
+
+- **`skill-gateway` — an index of your own skills, refreshed by the crontab (2026-12-12).**
+  Every skill's description is injected into every agent's context today; past fifty skills that is a tax
+  on all of them, and hiding skills breaks the dispatches whose brief names one. `skill-gateway.mjs`
+  indexes them (`build · search · list · show · where`) and the crontab keeps the index current every 30
+  seconds with a script schedule. Where it looks is configuration (`config.json`: `sources`, first
+  folder wins); this public repository ships `~/.config/opencode/skills`, and a private overlay replaces
+  it — the project-generator copy lists the taulukko and core-brain trees, so nothing has to reach the
+  home for it to work. Per-agent permission is **not** implemented yet. **Proof:** `build` indexed 75
+  skills (66 taulukko, 7 core-brain, 2 mirror); `search "text to speech audio"` returned `unailize`
+  first and `search "agent desktop gui"` returned `agent-desktop` with its full description.
+
+- **`skill-gateway` — an index of your own skills, and a watcher that keeps it current (2026-12-12).**
+  Every skill's description is injected into every agent's context today; past fifty skills that is a tax
+  on all of them, and hiding skills breaks the dispatches whose brief names one. So this indexes them
+  instead: `watch.mjs` rescans the configured folders every 30 seconds, adds new skills, drops deleted
+  ones and rewrites only on change; `skill-gateway.mjs` offers `build · search · list · show · where`;
+  `index.ts` starts the watcher on load and uses a PID lock so **one** watcher exists however many
+  sessions open. Where it looks is configuration (`config.json`: `sources`, `intervalSeconds`); this
+  public repository ships `~/.config/opencode/skills`, and a private overlay replaces it — the
+  project-generator copy lists the taulukko and core-brain trees, so nothing has to reach the home for
+  it to work. Per-agent permission is **not** implemented yet. **Proof:** `where` printed the three
+  folders as read; `build` indexed 75 skills (66 from taulukko, 7 from core-brain, 2 from the mirror);
+  `search "text to speech audio"` returned `unailize` first and `search "agent desktop gui"` returned
+  `agent-desktop` with its full description; `watch.mjs` ran, logged `75 skills · index rebuilt` and
+  removed its lock on exit.
+
 - **`skill-usage` — the diary of which skills are really used (2026-12-12).** An OpenCode V2 plugin
   that records one line per `skill` call (`at`, `session`, `skill`) and the first day each skill was
   seen, plus `report.mjs`, which lists uses, last use and the never used. Written here instead of

@@ -1,0 +1,142 @@
+# skill-gateway
+
+An index of **your own** skills, built and kept current on this machine, so an agent can **ask** which
+skill fits a task instead of receiving every skill's description in its context.
+
+Why it exists (USER, 2026-12-11): every installed skill's description is injected into **every** agent's
+context, whatever the task. Past fifty skills that is a tax on all of them. The alternative others use —
+hiding skills from the list — breaks the dispatches whose brief names a skill. This does the opposite of
+hiding: it keeps everything available and makes it **findable**.
+
+Nothing leaves the machine: it reads skill folders, writes one JSON file, and talks to no one.
+
+## What it does
+
+| Piece | Job |
+|---|---|
+| `skill-gateway.mjs` | the commands: `build`, `search`, `list`, `show`, `where` |
+| `config.json` | where to look, and how often |
+| `crontab` (another plugin) | keeps it current: one `type: "script"` schedule runs `build` on the rhythm |
+
+**No timer lives here.** The rhythm belongs to the `crontab` plugin, which does one thing well (USER,
+2026-12-12 — the Unix rule): every plugin that needs something done on a clock declares a schedule
+there instead of carrying its own timer. The entry looks like this:
+
+```json
+{
+  "id": "skills-index",
+  "type": "script",
+  "everySeconds": 30,
+  "enabled": true,
+  "command": "node skill-gateway.mjs build",
+  "cwd": "~/.config/opencode/plugins/skill-gateway",
+  "timeoutSeconds": 45
+}
+```
+
+A `script` schedule runs the command on this machine and opens **no session**: a rescan of a folder has
+no business costing an agent. The index file is
+`~/.local/state/opencode/skills-index.json`.
+
+## Install
+
+Two steps, both done by the installer: this folder is copied with the rest of `global/opencode/`, and
+the `crontab` schedule above (shipped disabled, like every other schedule) is switched on in the
+`crontab` config. Nothing to keep running by hand — the scheduler is already there.
+
+`build` is idempotent and rewrites only when something changed, so a schedule that fires every 30
+seconds costs a few milliseconds.
+
+## Where it looks by default
+
+`config.json`, `sources`, in order:
+
+```json
+{
+  "sources": ["~/.config/opencode/skills"],
+  "intervalSeconds": 30
+}
+```
+
+- **`sources`** — folders scanned in order; the **first** folder that has a skill with a given name wins,
+  so a repository copy can shadow an installed one. `~` and `$HOME` are expanded.
+- **`intervalSeconds`** — how often the watcher rescans. Default 30.
+
+This repository ships the **default** above: the installed mirror only.
+
+## Changing it — including sharing one skills folder between applications
+
+A private overlay replaces `config.json` with the folders that machine really uses. The
+`project-generator` repository does exactly that: its copy lists the `taulukko` and `core-brain` skill
+trees, so the gateway reads the repositories themselves and nothing has to be installed into the home
+for it to work.
+
+To point it at a **shared** skills directory — one used by OpenCode, Codex and anything else — list that
+directory:
+
+```json
+{
+  "sources": ["~/.config/skills", "~/.config/opencode/skills"],
+  "intervalSeconds": 30
+}
+```
+
+Then keep each application's own skills folder pointing at the same place (a symlink is enough). Because
+the gateway only reads what the configuration says, one folder serves every application, and a skill
+added there appears in the index within `intervalSeconds` with no restart.
+
+## Commands
+
+```bash
+node skill-gateway.mjs where          # which folders it reads, and which of them exist
+node skill-gateway.mjs build          # rebuild the index now
+node skill-gateway.mjs search "pdf"   # the skills that answer a need, best first
+node skill-gateway.mjs list           # every indexed skill: name and description
+node skill-gateway.mjs show pdf       # the path and the first lines of one skill
+```
+
+`search` scores by meaning without a model:
+
+- the query is **folded** first — lowercase, accents off, common English endings off — so `Resizing`
+  and `resize` are the same word;
+- the whole query as a phrase counts most, a term in the skill **name** next, a term in its
+  **description** after that;
+- a word that is **close** to one in a skill counts a little (trigrams, so a letter slip still lands);
+- **synonyms** extend the reach: `build` reads the system thesaurus (`/usr/share/mythes/th_en_US_v2.dat`
+  when present) and keeps only the bridges to words the skills actually use. No thesaurus installed =
+  less reach, nothing broken.
+
+**Write the query in English.** The skill descriptions are written in English by the agent that authors
+them, and the search is built for English words; a Portuguese question matches less, not because the
+gateway refuses it but because the two vocabularies do not overlap. An agent that queries in English
+finds what it needs.
+
+### Synonyms: what is used, and what is not
+
+The synonym list is **not** shipped. It is derived at `build` time from the machine's own thesaurus —
+public, already installed, and never a dependency: the plugin reads it if it exists and writes
+`skills-synonyms.json` beside the index. Shipping a dictionary would fix the language of every install
+to ours and add a licence to honour; deriving it keeps the plugin language-neutral and tiny.
+
+## What a skill needs to be indexed
+
+A folder with a `SKILL.md` inside. The gateway reads `name:` and `description:` from the YAML front
+matter, including the `>-` block form; without front matter it uses the first long line of prose, so a
+skill is never silently invisible.
+
+**Descriptions are written in English** by the agent that authors a skill, and the search expects an
+English query. That is the contract, not an accident: one language on both sides is what makes the
+match work without a bilingual dictionary.
+
+## Not done yet
+
+**Access is focus, not security** (USER, 2026-12-12). The per-skill `agents` list filters what the
+gateway **shows and loads** — it does not stop an agent that insists: the `SKILL.md` can still be read
+from disk and the `skill` tool can still load it. Blocking for real is a `permissions` decision in
+`opencode.json` (`skill` denied per agent), and it belongs to the USER.
+
+That is on purpose: the gateway exists to keep fifty descriptions out of every context and to point an
+agent at the few that fit. Focus, not lockdown.
+
+Per-skill agent lists are **in the plugin's `config.json`** today (`skills.<id>.agents`). When the
+framework grows its single configuration file, that block moves there; the shape does not change.
