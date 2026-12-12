@@ -71,8 +71,10 @@ Always on — it is the plugin's default, with no switch in `config.json`.
    `time.busy` keeps moving past `time.idle`, so a session running 5 minutes or 5 hours is never a
    candidate. The window starts counting only after the last turn ended, and gives a pass room to
    pause between turns (a background synthesis, a slow tool) without being cut;
-2. it reads the tail of the session and keeps two things: the **errors** it hit (a tool result whose
-   status is `error` or whose text starts with `ERROR`) and the **last thing it said**;
+2. it reads the tail of the session and keeps two things: the **errors** it hit — a tool result whose
+   status is `error` or whose text starts with `ERROR`, **and** a failure carried by the message
+   itself (`error` on an assistant message, which is where a dead provider lands: `ECONNREFUSED`,
+   `502`) — and the **last thing it said**;
 3. it writes **one line** to `~/.local/state/opencode/crontab/sessions.log` **before** deleting:
 
    ```

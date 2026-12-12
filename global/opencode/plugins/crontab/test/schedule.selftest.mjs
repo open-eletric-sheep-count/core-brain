@@ -29,6 +29,7 @@ import {
   isFinished,
   finishedSessions,
   passLine,
+  digestFromMessages,
 } from "../index.ts";
 
 let failures = 0;
@@ -195,6 +196,28 @@ check("due is counted in seconds, not minutes",
   !dueSchedules(kinds, { scan: new Date(base - 31_000).toISOString(), old: new Date(base - 119_000).toISOString() }, base)
     .some((row) => row.id === "old"),
   "seconds were not honoured");
+
+// 16. a provider that is down reaches the log: its failure lives on the message, not on a tool
+//     (2026-11-09 — a pass that died with ECONNREFUSED was written as errors=0)
+const providerDown = digestFromMessages([
+  { type: "user", content: [{ type: "text", text: "run" }] },
+  {
+    type: "assistant",
+    error: { type: "ProviderError", message: "ECONNREFUSED 127.0.0.1:11434", status: 502 },
+    content: [{ type: "text", text: "trying" }],
+  },
+]);
+check("a message-level failure reaches the digest",
+  providerDown.errors[0] === "ERROR ProviderError 502: ECONNREFUSED 127.0.0.1:11434",
+  JSON.stringify(providerDown.errors));
+check("a message-level failure still keeps the pass's last words",
+  providerDown.lastText === "trying", providerDown.lastText);
+check("a clean assistant message invents no error",
+  digestFromMessages([{ type: "assistant", content: [{ type: "text", text: "done" }] }]).errors.length === 0,
+  "a phantom error appeared");
+check("an error without a message is not turned into one",
+  digestFromMessages([{ type: "assistant", error: { type: "ProviderError" }, content: [] }]).errors.length === 0,
+  "an empty message became an error");
 
 console.log(failures === 0 ? "CRONTAB OK" : `CRONTAB FAILED (${failures})`);
 process.exitCode = failures === 0 ? 0 : 1;

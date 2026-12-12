@@ -5,6 +5,17 @@ Newest on top.
 
 ## [Unreleased]
 
+- **The reaper now records the failure of a pass that never reached a tool (2026-12-12).** The digest
+  read only tool results, so a pass that died because the provider was down — its error on the
+  assistant message, not on a tool — was written to `sessions.log` as `errors=0` and the transcript
+  was deleted right after; the only copy of the failure said there was none (measured 2026-11-09,
+  `ECONNREFUSED`). The message-level `error` (`/openapi.json`, `Session.Message.Assistant.error`) now
+  joins the digest as `ERROR <type> [status]: <message>`, alongside the tool errors. The pure part of
+  the reader became `digestFromMessages`, so the rule is testable without a server. **Proof:** the
+  four new cases in `test/schedule.selftest.mjs` fail on the pre-fix code
+  (`FAIL a message-level failure reaches the digest — []`) and pass after it; the full suite prints
+  `CRONTAB OK`.
+
 - **The crontab became the machine's single clock — seconds, and two kinds of schedule (2026-12-12).**
   On the USER's rule that each plugin does one thing well, no other plugin keeps its own timer: the
   gateway's 30-second rescan is now a `type: "script"` schedule here, and its watcher, its lock and its

@@ -231,6 +231,30 @@ export interface SessionDigest {
   lastText: string;
 }
 
+/**
+ * The failure an assistant message carries when it never reached a tool (`/openapi.json`,
+ * `Session.Message.Assistant.error`, `Session.StructuredError`).
+ */
+interface MessageFailure {
+  type?: string;
+  message?: string;
+  status?: number;
+}
+
+/**
+ * Reads the failure a pass hit before it could call a tool (2026-12-12): when the provider is down
+ * the error lands on the message, not on a tool, and `sessions.log` is the only copy — the
+ * transcript is deleted right after. A tool-only digest recorded `errors=0` for a pass that died
+ * with `ECONNREFUSED`.
+ */
+function messageFailure(error: MessageFailure | undefined): string {
+  const message = error?.message?.trim() ?? "";
+  if (message === "") return "";
+  const kind = error?.type?.trim() || "Error";
+  const status = typeof error?.status === "number" ? ` ${error.status}` : "";
+  return `ERROR ${kind}${status}: ${message}`;
+}
+
 /** One line of `sessions.log`: when, which session, how long, how it ended, and what went wrong. */
 export function passLine(session: SessionRow, digest: SessionDigest, deleted: boolean, now: number): string {
   const created = Number(session.time?.created ?? 0);
@@ -410,22 +434,26 @@ function appendLog(line: string): void {
   }
 }
 
+/** One message row as the API returns it, narrowed to what the digest reads. */
+export interface DigestRow {
+  type?: string;
+  content?: Array<Record<string, unknown>>;
+  error?: MessageFailure;
+}
+
 /**
- * Reads the tail of a session and keeps only what a reader needs later: the errors it hit and the
- * last thing it said. The transcript is deleted right after, so this is the only copy.
+ * Keeps only what a reader needs later: the errors the pass hit and the last thing it said.
+ *
+ * A provider that is down leaves its failure on the message, not on a tool, so both are read —
+ * measured 2026-11-09: a pass that died with `ECONNREFUSED` was logged as `errors=0`.
  */
-async function sessionDigest(url: string, auth: string, sessionID: string): Promise<SessionDigest> {
-  const empty: SessionDigest = { errors: [], lastText: "" };
-  const response = await fetch(`${url}/api/session/${sessionID}/message?limit=120`, { headers: { Authorization: auth } });
-  if (!response.ok) return empty;
-  const payload = (await response.json()) as { data?: unknown };
-  const rows = Array.isArray(payload?.data)
-    ? (payload.data as Array<{ type?: string; content?: Array<Record<string, unknown>> }>)
-    : [];
+export function digestFromMessages(rows: DigestRow[]): SessionDigest {
   const errors: string[] = [];
   let lastText = "";
   for (const row of rows) {
     if (row.type !== "assistant") continue;
+    const failure = messageFailure(row.error);
+    if (failure !== "" && !errors.includes(failure)) errors.push(failure);
     for (const part of row.content ?? []) {
       if (part.type === "text" && typeof part.text === "string" && part.text.trim() !== "") {
         lastText = part.text.trim();
@@ -444,6 +472,18 @@ async function sessionDigest(url: string, auth: string, sessionID: string): Prom
   const direct = errors.filter((text) => /^ERROR\b/i.test(text));
   const rest = errors.filter((text) => !/^ERROR\b/i.test(text));
   return { errors: [...direct, ...rest].slice(0, 3), lastText };
+}
+
+/**
+ * Reads the tail of a session and keeps only what a reader needs later: the errors it hit and the
+ * last thing it said. The transcript is deleted right after, so this is the only copy.
+ */
+async function sessionDigest(url: string, auth: string, sessionID: string): Promise<SessionDigest> {
+  const response = await fetch(`${url}/api/session/${sessionID}/message?limit=120`, { headers: { Authorization: auth } });
+  if (!response.ok) return digestFromMessages([]);
+  const payload = (await response.json()) as { data?: unknown };
+  const rows = Array.isArray(payload?.data) ? (payload.data as DigestRow[]) : [];
+  return digestFromMessages(rows);
 }
 
 /**
