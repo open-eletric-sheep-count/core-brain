@@ -1,0 +1,55 @@
+# skill-usage
+
+Records which skills are really used on this machine, so the USER can delete the ones he never uses.
+
+Why it is written here instead of installed from GitHub: every ready-made tool was refused for
+supply-chain and prompt-injection risk, and the two that were tried gave false numbers — «installed
+on» was the `SKILL.md` mtime (rewritten by the sync, so a skill used yesterday showed the sync date),
+and usage was reconstructed from `opencode.db`, which does not hold every call.
+
+## What it records
+
+| File | Content |
+|---|---|
+| `~/.local/state/opencode/skill-usage.jsonl` | one line per call: `{at, session, skill}` |
+| `~/.local/state/opencode/skill-first-seen.json` | `{skill: "YYYY-MM-DD"}` — the first day the folder was seen |
+
+Append-only, no database, no network, no dependency. The first-seen date is the only honest
+«installed on» this machine can know: the file's own date belongs to whichever sync touched it last.
+
+## Report
+
+```bash
+node report.mjs            # table: skill · visto desde · usos · último uso, plus the never used
+node report.mjs --json     # the same, machine-readable
+node report.mjs --skills ~/.config/opencode/skills
+```
+
+## Configuration
+
+`config.json` in this folder, a single switch:
+
+```json
+{ "enabled": true }
+```
+
+**On by default** (the USER's suggestion, 2026-12-12): knowing what is used is what lets him delete
+what is not. Only an explicit `false` turns it off; a missing or broken file never silences it.
+
+## Installed by
+
+`core-brain`'s installer copies `global/opencode/` (this folder included) into the mirror, so the
+plugin is there after an install — and it travels with the same layer the memory does. The data it
+writes is backed up with the memory database (see `backup_skill_usage` in the taulukko installer).
+
+## Contract
+
+- The plugin hooks `execute.before` and only reacts to the `skill` tool; the skill id is read from
+  whichever of `name`, `id`, `skill`, `skillId` the engine used.
+- It never throws into the tool call: a diary that breaks the work is worse than no diary.
+- It never writes outside `~/.local/state/opencode/`.
+
+## Not done here
+
+Installing. The plugin lives in this repository; the USER copies it into the mirror
+(`~/.config/opencode/plugins/`). No agent writes into that folder.

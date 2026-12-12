@@ -126,6 +126,19 @@ the plugin directory.
 
 Contract, details and configuration: [`global/opencode/plugins/context-inject/`](global/opencode/plugins/context-inject/).
 
+### 2.1 Skill usage — `skill-usage`
+
+Records **which skills are really used** on this machine, so the USER can delete the ones he never
+uses: one line per `skill` call (`at`, `session`, `skill`) plus the first day each skill was seen —
+the only honest «installed on», since a skill folder's own date belongs to whichever sync touched it
+last. A report (`node report.mjs`) lists uses, last use and the never used.
+
+Off switch: `plugins/skill-usage/config.json` → `{"enabled": false}`. **On by default** (USER,
+2026-12-12). It writes only inside `~/.local/state/opencode/`, and its two files are backed up
+beside the memory database.
+
+Contract, details and configuration: [`global/opencode/plugins/skill-usage/`](global/opencode/plugins/skill-usage/).
+
 The [Codex adapter](global/codex/adapters/context-inject/README.md) uses native
 `SessionStart` and `SubagentStart` hooks with the original file-loading engine.
 Install it independently with `bash install.sh --host codex --context-inject-only`.

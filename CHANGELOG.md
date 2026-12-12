@@ -5,6 +5,20 @@ Newest on top.
 
 ## [Unreleased]
 
+- **`skill-usage` — the diary of which skills are really used (2026-12-12).** An OpenCode V2 plugin
+  that records one line per `skill` call (`at`, `session`, `skill`) and the first day each skill was
+  seen, plus `report.mjs`, which lists uses, last use and the never used. Written here instead of
+  installed from GitHub: every ready-made tool was refused for supply-chain risk, and the ones tried
+  gave false numbers — «installed on» was the `SKILL.md` mtime (rewritten by the sync: a skill used
+  yesterday showed the sync date) and usage was reconstructed from `opencode.db`, which does not hold
+  every call. Config: `plugins/skill-usage/config.json` → `{"enabled": false}` turns it off; **on by
+  default** (USER's suggestion). Installed by `install.sh` like its siblings — `copy_tree(source,
+  target)` copies the whole `global/opencode/` tree, so no installer change was needed (verified in
+  `scripts/install_global.py:294`). Its data lives in `~/.local/state/opencode/` and is backed up
+  beside the memory database by the taulukko installer (`backup_skill_usage`). **Proof:** loading one
+  skill by hand wrote `{"at":"2026-12-12T06:42:04.645Z","session":"ses_de243365…","skill":"safe-shell"}`
+  and created `skill-first-seen.json` with the 75 installed skills.
+
 > **Agents:** the changes that alter how you must work — new tools, new rules, paradigm changes — are
 > also collected in `global/opencode/plugins/context-inject/AGENT_CHANGELOG.md`, which the
 > `context-inject` plugin pushes into every session once per version. This file stays the full
