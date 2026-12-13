@@ -5,6 +5,18 @@ Newest on top.
 
 ## [Unreleased]
 
+- **New OpenCode-only plugin: `agent-model-guard` — launch limits per engine (2026-12-13).** Moved here
+  from taulukko/project-generator. For each engine (the provider the CHILD runs on) it refuses a launch
+  that would pass `maxDepth`, or when the launching session already has `maxChildren` children alive
+  there. Counts come from the local OpenCode service (`GET /api/session?parentID=…`), never from memory;
+  without the service the launch passes. Its limits live in a dedicated `agentModelGuard` section of
+  `~/.config/core-brain/config.json`; the installer adds it with **no limits** only when it is missing
+  and never overwrites an existing one (OpenCode host only). Evidence: `test/agent-model-guard.selftest.mjs`
+  30/30; `tests/test_install.py` two new tests pass (the two failures it shows were there before this
+  change: `ORACLE_EXTENDED.md` and `test_original_engine_files_are_copied_unchanged`); on the real host
+  three parallel launches on opencode-go gave 2 reserved + 1 `DENIED children`, and a subagent's launch
+  gave `DENIED depth`.
+
 - **The reaper now records the failure of a pass that never reached a tool (2026-12-12).** The digest
   read only tool results, so a pass that died because the provider was down — its error on the
   assistant message, not on a tool — was written to `sessions.log` as `errors=0` and the transcript

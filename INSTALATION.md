@@ -164,6 +164,35 @@ things must be true:
 - **Nothing is a hard requirement:** with the scheduler off, the dream still runs on demand
   (`dream.sh now`).
 
+### 3.3 The launch guard (optional) — `agent-model-guard`, OpenCode only
+
+`plugins/agent-model-guard` limits subagent launches **per engine** (the provider the child runs on):
+how deep a launch chain may go (`maxDepth`) and how many children one session may have alive on that
+engine at once (`maxChildren`). It exists only for OpenCode — there is no Codex adapter.
+
+The installer adds this section to `~/.config/core-brain/config.json` when it is missing, with **no
+limits**, so a fresh install changes nothing:
+
+```jsonc
+"agentModelGuard": { "enabled": true, "engines": {} }
+```
+
+To limit an engine, edit the section — the installer never overwrites it:
+
+```jsonc
+"agentModelGuard": {
+  "enabled": true,
+  "engines": {
+    "SGLang": { "maxDepth": 1, "maxChildren": 1 },
+    "opencode-go": { "maxDepth": 1, "maxChildren": 2 }
+  }
+}
+```
+
+The counts come from the local OpenCode service (`~/.local/state/opencode/service.json`, 127.0.0.1
+only); without it the launch passes. Do not register the plugin in `opencode.json`. Details, the
+refusal messages and the launch ledger (`launch-ledger.sh`): `global/opencode/plugins/agent-model-guard/README.md`.
+
 ## 4. Install Codex
 
 ### 4.1 File injection and complete suite

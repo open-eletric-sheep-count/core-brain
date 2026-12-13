@@ -33,5 +33,9 @@
     "global": true,
     "include": [],
     "exclude": []
+  },
+  "agentModelGuard": {
+    "enabled": true,
+    "engines": {}
   }
 }
