@@ -1,5 +1,7 @@
 // launch-rules.ts — the pure rules of agent-model-guard: no I/O, no host, testable alone.
 
+import path from "node:path";
+
 export interface EngineLimits {
   /** Levels a launch chain may reach: 1 = a subagent may not launch another. */
   maxDepth: number;
@@ -120,4 +122,61 @@ export function judge(input: { depth: number; running: number; limits: EngineLim
   if (input.depth + 1 > input.limits.maxDepth) return "depth";
   if (input.running >= input.limits.maxChildren) return "children";
   return undefined;
+}
+
+// ── options: shared by the plugin and `guard.mts help`, so the help prints what the plugin enforces ──
+
+export interface ResolvedOptions {
+  enabled: boolean;
+  launchActions: string[];
+  launchTools: string[];
+  maxLaunchMinutes: number;
+  configPaths: string[];
+  /** Provider id (case ignored, exact) -> limits. No entry = no limit. */
+  engines: Record<string, EngineLimits>;
+}
+
+export const DEFAULTS: ResolvedOptions = {
+  enabled: true,
+  launchActions: ["task", "subagent"],
+  launchTools: ["task", "subagent"],
+  maxLaunchMinutes: 30,
+  configPaths: [],
+  // No limits by default (USER, 2026-12-12): this plugin ships in a public framework, and a default
+  // that refuses launches would break the flows of people who never asked for a guard.
+  engines: {},
+};
+
+export function resolveOptions(raw: Record<string, unknown> | undefined): ResolvedOptions {
+  const o = raw ?? {};
+  const list = (value: unknown, fallback: string[]): string[] => {
+    if (Array.isArray(value)) {
+      const items = value.filter((v): v is string => typeof v === "string" && v.length > 0);
+      return items.length > 0 ? items : fallback;
+    }
+    return fallback;
+  };
+  const minutes = typeof o.maxLaunchMinutes === "number" && o.maxLaunchMinutes > 0 ? o.maxLaunchMinutes : DEFAULTS.maxLaunchMinutes;
+  return {
+    enabled: o.enabled === undefined ? DEFAULTS.enabled : o.enabled === true,
+    launchActions: list(o.launchActions, DEFAULTS.launchActions),
+    launchTools: list(o.launchTools, DEFAULTS.launchTools),
+    maxLaunchMinutes: minutes,
+    configPaths: list(o.configPaths, DEFAULTS.configPaths),
+    engines: enginesOf(o.engines),
+  };
+}
+
+export const CONFIG_SECTION = "agentModelGuard";
+
+/** core-brain's global config: `$CORE_BRAIN_HOME/config.json`, else `<home>/.config/core-brain/config.json`. */
+export function configFileFor(env: Record<string, string | undefined>, home: string): string {
+  return path.join(env.CORE_BRAIN_HOME ?? path.join(home, ".config", "core-brain"), "config.json");
+}
+
+/** The guard's section of a parsed config document; anything else answers `{}` (no limits). */
+export function sectionOf(doc: unknown): Record<string, unknown> {
+  if (doc === null || typeof doc !== "object") return {};
+  const section = (doc as Record<string, unknown>)[CONFIG_SECTION];
+  return section !== null && typeof section === "object" ? (section as Record<string, unknown>) : {};
 }

@@ -96,10 +96,23 @@ The plugin is auto-discovered under `plugins/` — do **not** register it again 
 Plugin options given there (if any) still override the section key by key.
 Removed options: `localProviders`, `blockParallel`, `blockNested`, `parallelScope`, `engineDefault`.
 
+## Help
+
+```
+node guard.mts help          # the manual: config file used, enabled, each engine's limits, log and ledger
+bash launch-ledger.sh help   # the ledger reader's manual
+```
+
+Read-only. `guard.mts` resolves the section with the same functions the plugin uses
+(`configFileFor`, `sectionOf`, `resolveOptions` in `launch-rules.ts`), so the limits it prints are the
+limits enforced; an engine not listed prints as «no limit». Plugin options in `opencode.json` (if any)
+are not read by the help.
+
 ## Test
 
 ```
 node --experimental-strip-types test/agent-model-guard.selftest.mjs
+node test/help.test.mts
 ```
 
 The pure rule (`launch-rules.ts`) and the plugin end to end against a fake service on 127.0.0.1, with HOME

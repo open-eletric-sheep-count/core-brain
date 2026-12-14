@@ -29,6 +29,8 @@ down. Close the session the same way every time.
 
 ## Where the detail lives
 
+- `core_memory({ op: "help" })` — every op on one line; `core_memory({ op: "help", topic: "store" })`
+  (or any op name) — its fields and rules (the `store` ceiling, `memoryMaxChars`, lives there);
 - the `core-brain-session-end` skill — the full extraction, filtering and
   formatting procedure (candidates, quality bar, the good wrap-up example);
 - the `core-brain-memory` skill — the continuous layer (recall before acting,

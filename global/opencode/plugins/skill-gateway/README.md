@@ -14,7 +14,7 @@ Nothing leaves the machine: it reads skill folders, writes one JSON file, and ta
 
 | Piece | Job |
 |---|---|
-| `skill-gateway.mjs` | the commands: `build`, `search`, `list`, `show`, `where` |
+| `skill-gateway.mts` | the commands: `build`, `search`, `list`, `show`, `where` |
 | `config.json` | where to look, and how often |
 | `crontab` (another plugin) | keeps it current: one `type: "script"` schedule runs `build` on the rhythm |
 
@@ -28,7 +28,7 @@ there instead of carrying its own timer. The entry looks like this:
   "type": "script",
   "everySeconds": 30,
   "enabled": true,
-  "command": "node skill-gateway.mjs build",
+  "command": "node skill-gateway.mts build",
   "cwd": "~/.config/opencode/plugins/skill-gateway",
   "timeoutSeconds": 45
 }
@@ -88,11 +88,11 @@ added there appears in the index within `intervalSeconds` with no restart.
 ## Commands
 
 ```bash
-node skill-gateway.mjs where          # which folders it reads, and which of them exist
-node skill-gateway.mjs build          # rebuild the index now
-node skill-gateway.mjs search "pdf"   # the skills that answer a need, best first
-node skill-gateway.mjs list           # every indexed skill: name and description
-node skill-gateway.mjs show pdf       # the path and the first lines of one skill
+node skill-gateway.mts where          # which folders it reads, and which of them exist
+node skill-gateway.mts build          # rebuild the index now
+node skill-gateway.mts search "pdf"   # the skills that answer a need, best first
+node skill-gateway.mts list           # every indexed skill: name and description
+node skill-gateway.mts show pdf       # the path and the first lines of one skill
 ```
 
 `search` scores by meaning without a model:
@@ -128,15 +128,18 @@ skill is never silently invisible.
 English query. That is the contract, not an accident: one language on both sides is what makes the
 match work without a bilingual dictionary.
 
-## Not done yet
+## Who sees which skill
 
-**Access is focus, not security** (USER, 2026-12-12). The per-skill `agents` list filters what the
-gateway **shows and loads** — it does not stop an agent that insists: the `SKILL.md` can still be read
-from disk and the `skill` tool can still load it. Blocking for real is a `permissions` decision in
-`opencode.json` (`skill` denied per agent), and it belongs to the USER.
+A skill passes two gates before the search shows it or `skills_load` answers for it:
 
-That is on purpose: the gateway exists to keep fifty descriptions out of every context and to point an
-agent at the few that fit. Focus, not lockdown.
+1. **OpenCode's permissions.** The calling agent's rules, then its session's, for `action: "skill"` —
+   the same rules the `skill` tool enforces, read on every call. A skill they **deny** is hidden:
+   `skills_search` leaves it out (before the limit, so it never costs a visible skill its place) and
+   `skills_load` answers as if it did not exist, without its path. A skill whose rule is `ask` stays
+   visible, because it can be approved. If the rules cannot be read, this gate is skipped and the reason
+   logged; the `skill` tool still refuses the load.
+2. **The plugin's own focus list** (below): it narrows what an agent is pointed at. It is focus, not a
+   lock — blocking is the permission above, and it belongs to the USER.
 
 Per-skill agent lists are **in the plugin's `config.json`** today (`skills.<id>.agents`). When the
 framework grows its single configuration file, that block moves there; the shape does not change.

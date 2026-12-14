@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "dir": "~/.config/opencode/changelogs.d",
+  "recentDays": 7,
+  "maxEntries": 5,
+  "renamedWarnings": true
+}

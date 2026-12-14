@@ -183,11 +183,19 @@ Results — the tool returns this JSON as its content:
   "mode": "hybrid", "reranked": 0 }
 ```
 
-A refusal is a clear `ERROR:` line, never a silent empty result — for example:
+A refusal is a clear `ERROR:` line, never a silent empty result, and it ends by pointing at the
+help topic that documents the rule — for example:
 
 ```
-ERROR: core_memory store: agent 'CB_GAMMA' cannot write to 'global': no global access
+ERROR: core_memory store: agent 'CB_GAMMA' cannot write to 'global': no global access — core_memory {op:"help", topic:"store"}
 ```
+
+**Help is an op, not a tool** (house rule, 2026-12-13): the tool's description is short and ends with
+`Run core_memory {op:"help"} for details.`; `{ "op": "help" }` returns the usage (every op on one
+line, plus the topics) and `{ "op": "help", "topic": "<op>" }` the full detail of one op (also the
+topics `identity` and `spaces`). A separate `core_memory_help` tool would cost its schema in every
+request, because `core_memory` is first-class (`codemode: false`). Help reads and writes nothing,
+and answers even with no session or engine.
 
 `recall` ranks by the fused RRF score; the final tie-break is
 `rrf desc → feedback.useful desc → raw cosine desc → id asc`. A recall **without
@@ -370,7 +378,7 @@ dependencies**: the newline-delimited JSON-RPC 2.0 transport lives in the repo
 `zod`. The store keeps using `node:fs` / `node:path` / `node:os` /
 `node:crypto` / `node:url` only.
 
-### The four tools
+### The four tools (plus `core_help`)
 
 | Tool | What it returns |
 |---|---|
@@ -378,6 +386,7 @@ dependencies**: the newline-delimited JSON-RPC 2.0 transport lives in the repo
 | `core_status` | per-namespace counts (records / retired / score), storage root, config path, embedder and dim — **counts only, never memory text** |
 | `core_doctor` | the five health checks, each with an id, an ok flag and a detail |
 | `core_receipt` | counted report of what was stored and retrieved |
+| `core_help` | `{ topic? }` — the usage, or the detail of one tool (`core_recall`, `core_status`, `core_doctor`, `core_receipt`) or `scope`. The four descriptions above are short and end with "Run core_help for details."; refusals end with `— core_help <tool>` |
 
 Maintenance (`purge` / `reindex` / `export` / `import` / `compact` / `dedupe`) is **not
 exposed as an MCP tool**. The MCP has no caller identity, so a maintenance tool

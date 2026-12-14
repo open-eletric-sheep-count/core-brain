@@ -1,4 +1,4 @@
-// tool.test.mjs — behaviours the 30-row ordering suite does not cover.
+// tool.test.mts — behaviours the 30-row ordering suite does not cover.
 //
 // Dev-only suite. Zero dependencies: node:test + node:assert/strict + node:fs,
 // node:os, node:path. It drives the REAL tool — `index.ts` (default export) and
@@ -33,7 +33,8 @@ await plugin.setup({
     transform: async (cb) => {
       cb({
         add: (t) => {
-          tool = t;
+          // todo_help is registered beside todo (house rule 2026-12-13): keep the todo tool.
+          if (t.name === "todo") tool = t;
         },
       });
       return { dispose() {} };
@@ -363,7 +364,7 @@ test("update that collides two in-progress items at one level is rejected", asyn
   });
   assert.equal(
     out,
-    "ERROR: cannot start 2 (id 2): 1 (id 1) is still in progress.\nNothing was changed.",
+    "ERROR: cannot start 2 (id 2): 1 (id 1) is still in progress.\nNothing was changed. — todo_help ordering",
   );
   assert.deepEqual(loadOk(sessionID).items, before.items);
   assert.equal(fs.readFileSync(filePathFor(sessionID), "utf-8"), bytesBefore);
@@ -387,7 +388,7 @@ test("a rejected update names the non-offending changes it discarded", async () 
     [
       "ERROR: cannot start 2 (id 2): 1 (id 1) is still in progress.",
       "refused whole: 1 other requested change was not applied (id 1 content).",
-      "Nothing was changed.",
+      "Nothing was changed. — todo_help ordering",
     ].join("\n"),
   );
   assert.deepEqual(loadOk(sessionID).items, before.items);
@@ -442,7 +443,7 @@ test("remove that would leave an illegal state is rejected whole", async () => {
     // in-progress roots renumber to 1 and 2, so the offender is "2".
     await run(sessionID, { op: "remove", items: [{ id: 2 }] }),
     // Every item named in a rejection carries its stable id as well.
-    "ERROR: cannot start 2 (id 3): 1 (id 1) is still in progress.\nNothing was changed.",
+    "ERROR: cannot start 2 (id 3): 1 (id 1) is still in progress.\nNothing was changed. — todo_help ordering",
   );
   assert.deepEqual(loadOk(sessionID).items, before.items);
 });
@@ -456,12 +457,12 @@ test("execute refuses an unknown op with the expected vocabulary", async () => {
   assert.equal(
     await run(sessionID, { op: "frobnicate" }),
     'ERROR: unknown op "frobnicate"; expected one of: read, write, ' +
-      "update, remove, clear.",
+      "update, remove, clear (there is no `add`: `write` replaces the whole list). — todo_help",
   );
   assert.equal(
     await run(sessionID, { op: 42 }),
     "ERROR: unknown op 42; expected one of: read, write, update, " +
-      "remove, clear.",
+      "remove, clear (there is no `add`: `write` replaces the whole list). — todo_help",
   );
   assert.equal(exists(sessionID), false);
 });
@@ -559,7 +560,7 @@ test("a corrupt store is refused by read and write, and only clear destroys it",
   assert.ok(
     readOut.endsWith(
       "Nothing was read. Run op \"clear\" to discard it (its data cannot be " +
-        "recovered), or repair the file by hand.",
+        "recovered), or repair the file by hand. — todo_help clear",
     ),
     readOut,
   );
@@ -594,7 +595,7 @@ test("an unreadable store is refused by read and announced by the hook", async (
   );
   assert.ok(
     readOut.endsWith(
-      "Nothing was read. Fix the permissions, or run op \"clear\" to discard it.",
+      "Nothing was read. Fix the permissions, or run op \"clear\" to discard it. — todo_help clear",
     ),
     readOut,
   );
@@ -660,7 +661,7 @@ test("write whose every item was rejected leaves the stored list untouched", asy
     [
       "ERROR: nothing valid to write: every item in the request was rejected.",
       "issues: skipped an item with no content",
-      "Nothing was changed.",
+      "Nothing was changed. — todo_help write",
     ].join("\n"),
   );
   assert.deepEqual(loadOk(sessionID).items, before.items);
@@ -848,7 +849,7 @@ test("an unusable diagnostics directory never breaks the tool", () => {
     let tool = null;
     await plugin.setup({
       tool: { transform: async (cb) => {
-        cb({ add: (t) => { tool = t; } });
+        cb({ add: (t) => { if (t.name === "todo") tool = t; } });
         return { dispose() {} };
       } },
       session: { hook: async () => ({ dispose() {} }) },

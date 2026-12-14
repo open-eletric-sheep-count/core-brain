@@ -28,6 +28,11 @@ declare module "node:path" {
   export function dirname(path: string): string;
 }
 
+// rpc.ts loads this lazily and survives its absence; local type checking only.
+declare module "@opencode/plugin/rpc" {
+  export const Rpc: { define(definition: unknown): unknown };
+}
+
 declare module "@opencode/plugin/tui" {
   export const Plugin: { define(definition: unknown): unknown };
   // The host context shape is runtime-owned; local type checking only.

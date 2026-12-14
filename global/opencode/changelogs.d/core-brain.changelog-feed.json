@@ -1,0 +1,142 @@
+{
+  "source": "core-brain",
+  "title": "core-brain",
+  "version": "2026-12-14.1",
+  "entries": [
+    {
+      "version": "2026-12-14.1",
+      "date": "2026-12-14",
+      "title": "`crontab.mjs` and `guard.mjs` are now `crontab.mts` and `guard.mts`",
+      "changes": [
+        "Same commands, new file names: `node ~/.config/opencode/plugins/crontab/crontab.mts help|status` and `node ~/.config/opencode/plugins/agent-model-guard/guard.mts help`. The `.mjs` files are gone."
+      ],
+      "renamed": {
+        "crontab.mjs": "crontab.mts",
+        "guard.mjs": "guard.mts"
+      }
+    },
+    {
+      "version": "2026-12-13.4",
+      "date": "2026-12-13",
+      "title": "`crontab` and `agent-model-guard` explain themselves: `help` prints the live configuration",
+      "changes": [
+        "To see the scheduled jobs and whether they are enabled, run `node ~/.config/opencode/plugins/crontab/crontab.mts help`; `... status` shows each job's last run and its last `sessions.log` line.",
+        "To see the launch limits in force per engine, run `node ~/.config/opencode/plugins/agent-model-guard/guard.mts help` — an engine it does not list has no limit.",
+        "`bash ~/.config/opencode/plugins/agent-model-guard/launch-ledger.sh help` explains the ledger lines.",
+        "All three are read-only: they never fire a job or launch anything."
+      ]
+    },
+    {
+      "version": "2026-12-13.3",
+      "date": "2026-12-13",
+      "title": "Short tool descriptions; the detail moved to help (`core_help`, `core_memory {op:\"help\"}`, `todo_help`)",
+      "changes": [
+        "The descriptions of `core_memory`, `todo` and the core-brain MCP tools (`core_recall`, `core_status`, `core_doctor`, `core_receipt`) are now one or two sentences; the rules did not change.",
+        "`core_memory { op: \"help\", topic? }` explains every op (topics: who, store, recall, forget, feedback, episode, timeline, dream, admin, identity, spaces); it reads and writes nothing.",
+        "`todo_help { topic? }` explains the todo list (topics: read, write, update, remove, clear, ordering, structure, statuses). There is still no `add` op: `write` replaces the WHOLE list — `read` first.",
+        "The MCP server has `core_help { topic? }` for its four tools.",
+        "Refusals now end with the help topic to read (`— todo_help ordering`, `— core_memory {op:\"help\", topic:\"store\"}`, `— core_help core_recall`): read it before retrying."
+      ]
+    },
+    {
+      "version": "2026-12-13.2",
+      "date": "2026-12-13",
+      "title": "This changelog now arrives through the `changelog` plugin",
+      "changes": [
+        "Agent-relevant changes reach you as a message from the `changelog` plugin, only the entries this session has not seen yet.",
+        "The `[agent-changelog]` push from `context-inject` is gone; do not look for `AGENT_CHANGELOG.md`.",
+        "The full history stays in each repository's `CHANGELOG.md`."
+      ]
+    },
+    {
+      "version": "2026-12-13.1",
+      "date": "2026-12-13",
+      "title": "A subagent launch can be refused per engine (`agent-model-guard`)",
+      "changes": [
+        "Each engine (the provider the CHILD runs on) may set `maxDepth` and `maxChildren`; a launch past either is refused.",
+        "The refusal starts with `[agent-model-guard] LAUNCH REFUSED` and names the engine and the limit (depth or children).",
+        "A refused launch created NO child: do not wait for it or look for its result.",
+        "On a children refusal, await one of your running children before launching the next; on a depth refusal, do not retry: finish your own deliverable and return it to the session that launched you."
+      ]
+    },
+    {
+      "version": "2026-12-12.3",
+      "date": "2026-12-12",
+      "title": "A reminder that skills are searchable (`skill-usage`)",
+      "changes": [
+        "An active session that went 30 minutes without searching or loading a skill gets one line: `Skills are searchable — call skills_search before loading one`.",
+        "It is a hint, not an error; using a skill resets the clock."
+      ]
+    },
+    {
+      "version": "2026-12-12.2",
+      "date": "2026-12-12",
+      "title": "New tools to find skills: `skills_search`, `skills_load`, `skills_help`",
+      "changes": [
+        "`skills_search { query, limit? }` returns the skills that fit a task, best first, each with name, description and `SKILL.md` path.",
+        "`skills_load { skill }` returns the path and opening of one skill; the `skill` tool still loads the body.",
+        "`skills_help { topic? }` returns the usage text.",
+        "Write the query in English: skill descriptions are English."
+      ]
+    },
+    {
+      "version": "2026-12-12.1",
+      "date": "2026-12-12",
+      "title": "Crontab schedules count in seconds and can run scripts",
+      "changes": [
+        "Use `everySeconds` for the interval; legacy `everyMinutes` still works (converted x60).",
+        "`type` is `prompt` (default, creates a session) or `script` (`command`, `cwd`, `timeoutSeconds`; no session).",
+        "A pass that failed before any tool (provider down) now shows `ERROR <type> [status]: <message>` in `sessions.log` instead of `errors=0`."
+      ]
+    },
+    {
+      "version": "2026-12-01.1",
+      "date": "2026-12-01",
+      "title": "Episodes and dreams live in `memory.db`",
+      "changes": [
+        "Episodes and dream records are stored in `memory.db` (tables `episodes`, `dream_links`), like the memories.",
+        "`episodes.json` and `dreams.json` are no longer written: do not read them as the current state."
+      ]
+    },
+    {
+      "version": "2026-11-29.1",
+      "date": "2026-11-29",
+      "title": "`core_memory` is a DIRECT tool",
+      "changes": [
+        "It is no longer inside `execute`; `tools.core_memory(...)` does not exist any more.",
+        "Call it like `read` or `bash`: `core_memory { \"op\": \"who\" }`, `{ \"op\": \"store\", \"text\": \"…\" }`, `{ \"op\": \"recall\", \"query\": \"…\" }`.",
+        "Its absence from the Code Mode `search` catalog is expected and never means memory is unavailable.",
+        "Do not write through the `core-brain` MCP server: it is read-only (`core_recall`, `core_status`, `core_doctor`, `core_receipt`)."
+      ],
+      "breaking": true
+    },
+    {
+      "version": "2026-11-27.1",
+      "date": "2026-11-27",
+      "title": "A scheduled session carries its agent",
+      "changes": [
+        "A session created through the API without `agent` has no identity, and `core_memory` refuses every call with `could not resolve the running agent`.",
+        "If you schedule work, the schedule must declare `agent`."
+      ]
+    },
+    {
+      "version": "2026-11-25.1",
+      "date": "2026-11-25",
+      "title": "The scheduler's sessions do not pile up",
+      "changes": [
+        "The `crontab` plugin deletes its own finished sessions and writes one line per pass to `~/.local/state/opencode/crontab/sessions.log`.",
+        "That log is the only record left after the session is deleted: read it when a pass looks silent."
+      ]
+    },
+    {
+      "version": "2026-11-22.1",
+      "date": "2026-11-22",
+      "title": "Dreams are off unless the store says otherwise",
+      "changes": [
+        "`dreams` in `~/.config/core-brain/config.json` must be literally `true`; anything else refuses the dream and the synthesis.",
+        "The nightly cycle has three stages: dream (episodes to memories), synthesis (similar memories merged), decay (one point off every memory per pass).",
+        "In `dream.log`, `decayed` is that aging; only `retired_at_zero` and `archived` mean a memory was retired."
+      ]
+    }
+  ]
+}

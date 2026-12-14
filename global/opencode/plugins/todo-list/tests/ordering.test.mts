@@ -1,4 +1,4 @@
-// ordering.test.mjs — v0.3.3 ordering rule (contract: spec-ordering.md §2/§6).
+// ordering.test.mts — v0.3.3 ordering rule (contract: spec-ordering.md §2/§6).
 //
 // THE LAW (ancestor law, restored 2026-10-31):
 //   numbers = deriveNumbers(items);  CLOSED = {completed, cancelled}
@@ -46,7 +46,8 @@ await plugin.setup({
     transform: async (cb) => {
       cb({
         add: (t) => {
-          tool = t;
+          // todo_help is registered beside todo (house rule 2026-12-13): keep the todo tool.
+          if (t.name === "todo") tool = t;
         },
       });
       return { dispose() {} };
@@ -143,7 +144,10 @@ const ID_4 = 11;
 const ID_4_1 = 12;
 const ID_4_2 = 13;
 
-const NOTHING_CHANGED = "Nothing was changed.";
+// Every ordering refusal ends by naming the help topic (house rule, 2026-12-13).
+const NOTHING_CHANGED = "Nothing was changed. — todo_help ordering";
+// The shared law library (lib/todo-laws) knows nothing of todo_help: its own trailer stays bare.
+const LAW_NOTHING_CHANGED = "Nothing was changed.";
 
 // --- T1 -------------------------------------------------------------------
 
@@ -1072,10 +1076,10 @@ function writeRawFile(sid, text) {
 const CORRUPT_BYTES = '{"items": [ {\n';
 const CORRUPT_TAIL_MUTATE =
   'Nothing was changed. Run op "clear" to discard it (its data cannot be ' +
-  "recovered), or repair the file by hand.";
+  "recovered), or repair the file by hand. — todo_help clear";
 const CORRUPT_TAIL_READ =
   'Nothing was read. Run op "clear" to discard it (its data cannot be ' +
-  "recovered), or repair the file by hand.";
+  "recovered), or repair the file by hand. — todo_help clear";
 
 // --- T22 -----------------------------------------------------------------
 
@@ -1143,7 +1147,7 @@ test("T23 unreadable store refuses read and mutations (F1)", async (t) => {
     assert.match(read.content, /: (EACCES|EPERM)/);
     assert.ok(
       read.content.endsWith(
-        'Nothing was read. Fix the permissions, or run op "clear" to discard it.',
+        'Nothing was read. Fix the permissions, or run op "clear" to discard it. — todo_help clear',
       ),
       read.content,
     );
@@ -1155,7 +1159,7 @@ test("T23 unreadable store refuses read and mutations (F1)", async (t) => {
     );
     assert.ok(
       res.content.endsWith(
-        'Nothing was changed. Fix the permissions, or run op "clear" to discard it.',
+        'Nothing was changed. Fix the permissions, or run op "clear" to discard it. — todo_help clear',
       ),
       res.content,
     );
@@ -1268,7 +1272,7 @@ test("T26 write with only-rejected items must not clear (F7)", async () => {
     res.content,
     "ERROR: nothing valid to write: every item in the request was rejected.\n" +
       "issues: skipped an item with no content\n" +
-      NOTHING_CHANGED,
+      "Nothing was changed. — todo_help write",
   );
   assert.equal(fs.readFileSync(file, "utf-8"), bytes, "the list must survive");
   const kept = readList(sid);
@@ -1698,7 +1702,7 @@ test("T35 a remove that re-parents an open item under a closed one is refused", 
     formatOrderingRejection(
       findOrderingViolations(candidate, new Set(), new Set([2])),
     ),
-    "ERROR: cannot close 1 (id 2): 1.1 (id 3) is still open.\n" + NOTHING_CHANGED,
+    "ERROR: cannot close 1 (id 2): 1.1 (id 3) is still open.\n" + LAW_NOTHING_CHANGED,
   );
 
   // Escape: remove the open descendant first, then the parent.
@@ -2570,7 +2574,7 @@ test("T60 rule D adds exactly one line to the re-derived T44 and T51 candidates"
     formatOrderingRejection(findOrderingViolations(t44)),
     "ERROR: cannot revert 1.2 (id 3) to pending: 1.2.1 (id 4) is already closed.\n" +
       "ERROR: cannot close 1.2.1 (id 4): 1.1 (id 2) is still in progress.\n" +
-      NOTHING_CHANGED,
+      LAW_NOTHING_CHANGED,
   );
 
   // T51's candidate: `1 C, 2 C, 3 I, 4 P, 4.1 C, 4.2 I` — four lines, candidate
@@ -2604,6 +2608,6 @@ test("T60 rule D adds exactly one line to the re-derived T44 and T51 candidates"
       "ERROR: cannot close 4.1 (id 5): 3 (id 3) is still in progress.\n" +
       "ERROR: cannot start 4.2 (id 6): 3 (id 3) is still in progress.\n" +
       "ERROR: cannot start 4.2 (id 6): 4 (id 4) is not in progress.\n" +
-      NOTHING_CHANGED,
+      LAW_NOTHING_CHANGED,
   );
 });

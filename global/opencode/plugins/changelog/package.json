@@ -1,0 +1,9 @@
+{
+  "name": "@oesc/changelog",
+  "version": "1.0.0",
+  "description": "Tells every OpenCode session, once, what changed in the tools and services it uses — read from one JSON feed per source in ~/.config/opencode/changelogs.d/.",
+  "type": "module",
+  "main": "index.ts",
+  "files": ["index.ts", "feed.mts", "changelog.mts", "config.json", "README.md"],
+  "license": "MIT"
+}

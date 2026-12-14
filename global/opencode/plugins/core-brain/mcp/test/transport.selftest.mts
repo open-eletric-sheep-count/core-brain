@@ -78,8 +78,8 @@ try {
   const tools = afterNotify?.result?.tools ?? [];
   const names = tools.map((tool) => tool.name).sort();
   line(
-    JSON.stringify(names) === JSON.stringify(["core_doctor", "core_recall", "core_receipt", "core_status"]),
-    `tools/list advertises exactly the four safe tools: ${names.join(", ")}`,
+    JSON.stringify(names) === JSON.stringify(["core_doctor", "core_help", "core_recall", "core_receipt", "core_status"]),
+    `tools/list advertises exactly the four safe tools plus core_help: ${names.join(", ")}`,
   );
   line(tools.every((tool) => tool.inputSchema?.type === "object" && tool.inputSchema?.additionalProperties === false), "every tool inputSchema is a closed object");
 
@@ -93,17 +93,57 @@ try {
     `two back-to-back requests answer in order (ids ${rA?.id}/${rB?.id}, expected 3/4)`,
   );
 
+  // House rule (2026-12-13): short descriptions that point at core_help; the detail lives in help.
+  const flat = (text) => String(text ?? "").replace(/\s+/g, " ");
+  for (const tool of tools) {
+    const description = String(tool.description ?? "");
+    const pointsAtHelp = tool.name === "core_help" || description.endsWith("Run core_help for details.");
+    line(pointsAtHelp && description.length < 200, `${tool.name} description is short (${description.length} < 200) and points at core_help`);
+  }
   const recallTool = tools.find((tool) => tool.name === "core_recall") ?? {};
   line(
-    String(recallTool.description ?? "").includes("global namespace only — this is not an agent view; per-agent recall goes through the `core_memory` tool."),
-    "core_recall description carries the verbatim isolation sentence",
+    /global namespace only/.test(String(recallTool.description ?? "")) && /core_memory/.test(String(recallTool.description ?? "")),
+    "core_recall description still says global namespace only and names core_memory",
   );
+
+  const helpUsage = resultText(await callTool("core_help", {}));
+  line(
+    ["core_recall", "core_status", "core_doctor", "core_receipt", "core_help", "Topics:"].every((word) => helpUsage.includes(word)) &&
+      helpUsage.split("\n").length < 25,
+    "core_help with no topic lists every tool and the topics in under 25 lines",
+  );
+  // No rule lost: every sentence of the OLD long descriptions is now in its help topic.
+  const OLD_DESCRIPTIONS = {
+    core_recall: [
+      "Recall memories from the global namespace with a hybrid BM25 + vector search fused by RRF (the cross-encoder reranker is OFF by default; switch it on with CORE_BRAIN_RERANKER=ms-marco).",
+      "global namespace only — this is not an agent view; per-agent recall goes through the `core_memory` tool.",
+    ],
+    core_status: [
+      "Per-namespace counts (records/retired/retrievals), storage root, config path, embedder and dim — counts and metadata only, never memory text.",
+    ],
+    core_doctor: ["Runs the store's health checks and reports each with an id, ok flag and detail."],
+    core_receipt: ["Counted report of what memory stored and retrieved — counters only"],
+  };
+  for (const [topic, sentences] of Object.entries(OLD_DESCRIPTIONS)) {
+    const body = flat(resultText(await callTool("core_help", { topic })));
+    line(sentences.every((sentence) => body.includes(sentence)), `core_help ${topic} carries the old description verbatim`);
+  }
+  line(flat(resultText(await callTool("core_help", { topic: "scope" }))).includes("core_memory"), "core_help scope names core_memory");
+  const unknownTopic = resultText(await callTool("core_help", { topic: "nope" }));
+  line(unknownTopic.startsWith(helpUsage) && unknownTopic.endsWith('(no topic called "nope")'), "core_help with an unknown topic answers the usage + (no topic called ...)");
+  line((await callTool("core_help", { topic: 3 }))?.error?.code === -32602, "core_help refuses a non-string topic with -32602");
 
   const recall = await callTool("core_recall", { query: "x" });
   line(JSON.stringify(JSON.parse(resultText(recall)).scanned) === JSON.stringify(["global"]), "core_recall scans only the global namespace");
 
   const recallFrom = await callTool("core_recall", { from: "agent:CB_BETA" });
   line(recallFrom?.error?.code === -32602, "core_recall refuses the 'from' argument with -32602");
+  line(
+    /global namespace only/.test(recallFrom?.error?.message ?? "") && String(recallFrom?.error?.message ?? "").endsWith("— core_help core_recall"),
+    "the 'from' refusal explains itself and ends with — core_help core_recall",
+  );
+  const badLimit = await callTool("core_recall", { limit: 0 });
+  line(String(badLimit?.error?.message ?? "").endsWith("— core_help core_recall"), "a bad limit refusal ends with — core_help core_recall");
 
   const doctor = JSON.parse(resultText(await callTool("core_doctor", {})));
   const doctorIds = (doctor.checks ?? []).map((check) => check.id);
@@ -130,7 +170,8 @@ try {
     (await callTool("core_admin", { action: "export" }))?.error?.code === -32602,
     "core_admin is NOT on the MCP surface (Unknown tool, -32602)",
   );
-  line((await callTool("no_such_tool", {}))?.error?.code === -32602, "unknown tool is refused with -32602");
+  const unknownTool = await callTool("no_such_tool", {});
+  line(unknownTool?.error?.code === -32602 && /core_help/.test(unknownTool?.error?.message ?? ""), "unknown tool is refused with -32602 and points at core_help");
   line((await request("no/such/method", {}))?.error?.code === -32601, "unknown method is refused with -32601");
   child.stdin.write("this is not json\n");
   const parseError = await new Promise((resolve) => queue.push(resolve));

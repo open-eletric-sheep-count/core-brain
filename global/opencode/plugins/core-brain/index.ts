@@ -252,35 +252,139 @@ function resolveOptionConfigPath(
 // The single tool: `core_memory` (spec §7.2).
 // ---------------------------------------------------------------------------
 
+// House rule (USER, 2026-12-13): the listing carries a SHORT description; the detail lives behind
+// `core_memory { op: "help", topic? }`. Help is an OP of this tool, not a second tool, because a
+// direct (`codemode: false`) tool costs its schema in every request — a help tool would too.
+
 const TOOL_DESCRIPTION =
-  "Read and write this agent's memory (per-agent isolated namespaces plus an " +
-  "optional shared global space). Ops: who — report the calling agent's " +
-  "configured policy (private, hasGlobalAccess, dataDir); store — persist " +
-  "`text` into `target` ('self' by default, 'global' only when this agent has " +
-  "global access; writing into another agent's space is always refused); " +
-  "recall — search the spaces this agent may read (its own space always, the " +
-  "global space when it has global access, another agent's space only while " +
-  "that agent is public) with a hybrid BM25 + vector search fused by RRF, and " +
-  "report which spaces were scanned and the ranking mode used; the optional " +
-  "cross-encoder reranker is OFF by default and is switched on with " +
-  "CORE_BRAIN_RERANKER=ms-marco (or by injecting a reranker); forget — retire " +
-  "a record without deleting it (by 'id' or " +
-  "by 'query'); feedback — record whether a readable record was useful, " +
-  "which feeds the ranking tie-break; episode — append one dated episodic " +
-  "record (`summary`) to this agent's own space, or to the shared global space " +
-  "when it has global access, with the owner taken from the session; timeline — " +
-  "read the episodic diary over the same spaces recall may read, " +
-  "most-recent-first when no `query` is given and ranked by meaning by the same " +
-  "hybrid search when one is; dream — with no payload, list the episodes never dreamed " +
-  "(no `dreamedAt`); with `episodeIds` and `memories`, run the dream pass (episodes " +
-  "become memories); a conclusion that is already an ACTIVE memory of this agent is " +
-  "REINFORCED, never duplicated — the original stays and gains this dream. The calling " +
-  "agent's identity is " +
-  "taken from the running session — it is NOT an input field and cannot " +
-  "be supplied or impersonated. ONE RULE SHAPES WHAT FITS: a memory's text has a " +
-  "ceiling — `memoryMaxChars` in the config (650 by default) — and `store` refuses " +
-  "past it, naming the number; summarise and send again. Write to that ceiling: keep " +
-  "the limit in mind as the config sets it, never as a number you remember.";
+  "Read and write this agent's memory; identity comes from the session. store refuses text " +
+  "past memoryMaxChars (config) — summarise and resend. Run core_memory {op:\"help\"} for details.";
+
+/** The pointer every refusal ends with, so an agent that never read help can still recover. */
+function helpPointer(topic?: string): string {
+  return topic
+    ? ` — core_memory {op:"help", topic:"${topic}"}`
+    : ` — core_memory {op:"help"}`;
+}
+
+const HELP_USAGE = `core_memory — this agent's memory: per-agent isolated spaces plus an optional shared global space.
+
+Ops (field \`op\`)
+  who       report this agent's configured policy (private, hasGlobalAccess, dataDir)
+  store     persist \`text\` into \`target\` (self | global)
+  recall    search the spaces this agent may read
+  forget    retire a record without deleting it (by \`id\` or \`query\`)
+  feedback  record whether a readable record was useful (\`id\`, \`useful\`)
+  episode   append one dated episodic record (\`summary\`)
+  timeline  read the episodic diary
+  dream     list undreamed episodes, or turn episodes into memories
+  admin     the dream's review queue (dreams | dream-memories | dream-memory)
+  help      this text, or { op: "help", topic } for the detail of one topic
+
+Topics: who · store · recall · forget · feedback · episode · timeline · dream · admin · identity · spaces
+
+ONE RULE SHAPES WHAT FITS: a memory's text has a ceiling — \`memoryMaxChars\` in the config (650 by
+default) — and \`store\` refuses past it, naming the number. Help never reads or writes memory.`;
+
+const HELP_TOPICS: Record<string, string> = {
+  who: `who {}
+
+Report the calling agent's configured policy: private, hasGlobalAccess, dataDir. Takes no other field.`,
+  store: `store { text, target?, meta? }
+
+Persist \`text\` into \`target\`.
+- text: the memory text to persist (non-empty).
+- target: 'self' (default), 'global' only when this agent has global access, or 'agent:<name>' —
+  writing into another agent's space is always refused.
+- meta: optional metadata stored verbatim with the record.
+
+ONE RULE SHAPES WHAT FITS: a memory's text has a ceiling — \`memoryMaxChars\` in the config (650 by
+default) — and \`store\` refuses past it, naming the number; summarise and send again. Write to that
+ceiling: keep the limit in mind as the config sets it, never as a number you remember.`,
+  recall: `recall { query?, limit?, from? }
+
+Search the spaces this agent may read (its own space always, the global space when it has global
+access, another agent's space only while that agent is public) with a hybrid BM25 + vector search
+fused by RRF, and report which spaces were scanned and the ranking mode used. The optional
+cross-encoder reranker is OFF by default and is switched on with CORE_BRAIN_RERANKER=ms-marco (or by
+injecting a reranker).
+- query: optional text to rank stored records against (hybrid BM25 + vector search fused by RRF).
+  Omit to list the most recently updated records.
+- limit: maximum number of results (default 5).
+- from: which space to read — 'self', 'global' or 'agent:<name>'. Omitted = every space this agent
+  is allowed to read.`,
+  forget: `forget { id? | query?, target? }
+
+Retire a record without deleting it (by 'id' or by 'query') — one of the two is required.
+- id: optional exact record id to retire.
+- query: retire every record whose cosine to this text is at/above the match threshold (omit when
+  using 'id').
+- target: which space to retire from — 'self' (default) or 'global' (requires global access).`,
+  feedback: `feedback { id, useful }
+
+Record whether a readable record was useful, which feeds the ranking tie-break.
+- id: the record id (required, non-empty).
+- useful: true = useful, false = not useful (required boolean).
+A record outside the spaces this agent may read is refused as not readable.`,
+  episode: `episode { summary, tags?, sessionId?, target? }
+
+Append one dated episodic record (\`summary\`) to this agent's own space, or to the shared global
+space when it has global access, with the owner taken from the session.
+- summary: the narrative — what happened (non-empty).
+- tags: optional tags stored with the episode.
+- sessionId: optional session id to record with the episode.
+- target: where to write the episode — 'self' (default) or 'global' (requires global access;
+  'agent:<name>' is not accepted).`,
+  timeline: `timeline { query?, since?, until?, tags?, limit?, from? }
+
+Read the episodic diary over the same spaces recall may read, most-recent-first when no \`query\` is
+given and ranked by meaning by the same hybrid search when one is.
+- query: optional text to rank episodes by meaning (same hybrid search; omit for most-recent-first).
+- since / until: optional ISO timestamps — keep episodes at/after, at/before them.
+- tags: filter episodes by any of them.
+- limit: maximum number of episodes.
+- from: which space to read — 'self', 'global' or 'agent:<name>'. Omitted = every space this agent
+  is allowed to read.`,
+  dream: `dream { episodeIds?, memories?, force? }
+
+With no payload, list the episodes never dreamed (no \`dreamedAt\`); with \`episodeIds\` and
+\`memories\`, run the dream pass (episodes become memories). A conclusion that is already an ACTIVE
+memory of this agent is REINFORCED, never duplicated — the original stays and gains this dream.
+- episodeIds: the episodes to dream. Omit it together with 'memories' to only list the episodes that
+  were never dreamed.
+- memories: [{ text, meta? }] — the memories to write from those episodes. Each one is a sentence
+  that must stay true tomorrow; a duplicate REINFORCES the memory that already says it. Every entry
+  needs a non-empty 'text'. The memoryMaxChars ceiling applies to each.
+- force: bypass the daily limit (deliberate manual run only; the scheduled path never sets it).`,
+  admin: `admin { action, args? }
+
+Through the tool, admin is the dream's review queue and its tables only:
+- action 'dreams' (the passes, newest first) — args: { limit? }.
+- action 'dream-memories' (the pairs the dream joined, waiting for a verdict) — args:
+  { status?: 'pending'|'processed'|'skipped'|'all', limit? }.
+- action 'dream-memory' (settle one row) — args: { id, mergedText, mergedMemoryId? } for ONE pair,
+  { survivorId, mergedText, mergedMemoryId? } for the whole group, or either with { skipped: true }.
+Any other maintenance action (purge, import, export, reindex) is refused here — it is engine-only.`,
+  identity: `identity
+
+The calling agent's identity is taken from the running session — it is NOT an input field and
+cannot be supplied or impersonated. The schema has no identity field (additionalProperties: false),
+and any identity-looking field is dropped, never forwarded.`,
+  spaces: `spaces
+
+Per-agent isolated namespaces plus an optional shared global space.
+- An agent always reads and writes its own space ('self').
+- The global space is readable and writable only when the agent has global access (see op who).
+- Another agent's space ('agent:<name>') is readable only while that agent is public (not private),
+  and is never writable.`,
+};
+
+/** Help text: usage with no topic, the topic's detail, or usage + a note for an unknown topic. */
+function helpText(topic: unknown): string {
+  const t = typeof topic === "string" ? topic.trim() : "";
+  if (t === "") return HELP_USAGE;
+  return HELP_TOPICS[t] ?? `${HELP_USAGE}\n\n(no topic called "${t}")`;
+}
 
 const TOOL_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -290,86 +394,26 @@ const TOOL_SCHEMA: Record<string, unknown> = {
   properties: {
     op: {
       type: "string",
-      enum: [...OPS],
-      description:
-        "who — report this agent's policy; store — persist `text`; " +
-        "recall — search the spaces this agent may read; forget — retire " +
-        "a record without deleting it; feedback — record whether a " +
-        "readable record was useful; episode — append one dated episodic " +
-        "record (`summary`); timeline — read the episodic diary.",
+      enum: [...OPS, "help"],
+      description: "The operation; op \"help\" explains each one.",
     },
-    id: {
-      type: "string",
-      description:
-        "feedback: the record id (required). forget: optional exact " +
-        "record id to retire.",
-    },
-    useful: {
-      type: "boolean",
-      description: "feedback: true = useful, false = not useful (required).",
-    },
-    text: {
-      type: "string",
-      description:
-        "store: the memory text to persist (non-empty).",
-    },
-    target: {
-      type: "string",
-      description:
-        "store: where to write — 'self' (default), 'global' (requires " +
-        "global access), or 'agent:<name>' (always refused for another " +
-        "agent); forget: which space to retire from — 'self' (default) or " +
-        "'global' (requires global access); episode: where to write the " +
-        "episode — 'self' (default) or 'global' (requires global access; " +
-        "'agent:<name>' is not accepted).",
-    },
-    meta: {
-      type: "object",
-      description: "store: optional metadata stored verbatim with the record.",
-    },
-    query: {
-      type: "string",
-      description:
-        "recall: optional text to rank stored records against (hybrid BM25 " +
-        "+ vector search fused by RRF). Omit to list the most recently " +
-        "updated records; " +
-        "forget: retire every record whose cosine to this text is at/above " +
-        "the match threshold (omit when using 'id'); timeline: optional text " +
-        "to rank episodes by meaning (same hybrid search; omit for " +
-        "most-recent-first).",
-    },
-    limit: {
-      type: "integer",
-      description:
-        "recall: maximum number of results (default 5). timeline: maximum " +
-        "number of episodes.",
-    },
-    from: {
-      type: "string",
-      description:
-        "recall/timeline: which space to read — 'self', 'global' or " +
-        "'agent:<name>'. Omitted = every space this agent is allowed to read.",
-    },
-    summary: {
-      type: "string",
-      description: "episode: the narrative — what happened (non-empty).",
-    },
-    sessionId: {
-      type: "string",
-      description: "episode: optional session id to record with the episode.",
-    },
+    topic: { type: "string", description: "help: an op name, identity or spaces." },
+    id: { type: "string", description: "feedback (required) / forget: record id." },
+    useful: { type: "boolean", description: "feedback: was it useful (required)." },
+    text: { type: "string", description: "store: the memory text (non-empty)." },
+    target: { type: "string", description: "store/forget/episode: 'self' (default) or 'global'." },
+    meta: { type: "object", description: "store: metadata kept verbatim." },
+    query: { type: "string", description: "recall/timeline: rank by it; forget: match it." },
+    limit: { type: "integer", description: "recall/timeline: max results." },
+    from: { type: "string", description: "recall/timeline: 'self', 'global' or 'agent:<name>'." },
+    summary: { type: "string", description: "episode: what happened (non-empty)." },
+    sessionId: { type: "string", description: "episode: optional session id." },
     episodeIds: {
       type: "array",
       items: { type: "string" },
-      description:
-        "dream: the episodes to dream. Omit it together with 'memories' to only list the episodes " +
-        "that were never dreamed.",
+      description: "dream: episodes to dream; omit with memories to list.",
     },
-    force: {
-      type: "boolean",
-      description:
-        "dream: bypass the daily limit (deliberate manual run only; the scheduled path never sets it).",
-    },
+    force: { type: "boolean", description: "dream: bypass the daily limit (manual only)." },
     memories: {
       type: "array",
       items: {
@@ -380,39 +424,13 @@ const TOOL_SCHEMA: Record<string, unknown> = {
         },
         required: ["text"],
       },
-      description:
-        "dream: the memories to write from those episodes. Each one is a sentence that must stay " +
-        "true tomorrow; a duplicate REINFORCES the memory that already says it.",
+      description: "dream: memories to write; a duplicate reinforces.",
     },
-    tags: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        "episode: optional tags stored with the episode; timeline: filter episodes " +
-        "by any of them.",
-    },
-    since: {
-      type: "string",
-      description: "timeline: optional ISO timestamp — keep episodes at/after it.",
-    },
-    until: {
-      type: "string",
-      description: "timeline: optional ISO timestamp — keep episodes at/before it.",
-    },
-    action: {
-      type: "string",
-      description:
-        "admin: 'dreams' (the passes, newest first), 'dream-memories' (the pairs the dream joined, " +
-        "waiting for a verdict) or 'dream-memory' (settle one row). Any other maintenance action is " +
-        "refused here — it is engine-only.",
-    },
-    args: {
-      type: "object",
-      description:
-        "admin: the action's arguments — dream-memories: { status?: 'pending'|'processed'|'skipped'|'all', limit? }; " +
-        "dream-memory: { id, mergedText, mergedMemoryId? } for ONE pair, { survivorId, mergedText, mergedMemoryId? } " +
-        "for the whole group, or either with { skipped: true }; dreams: { limit? }.",
-    },
+    tags: { type: "array", items: { type: "string" }, description: "episode: tags; timeline: filter." },
+    since: { type: "string", description: "timeline: ISO lower bound." },
+    until: { type: "string", description: "timeline: ISO upper bound." },
+    action: { type: "string", description: "admin: dreams | dream-memories | dream-memory." },
+    args: { type: "object", description: "admin: the action's arguments." },
   },
   required: ["op"],
   additionalProperties: false,
@@ -430,13 +448,15 @@ type RequestParse =
 function buildRequest(input: unknown): RequestParse {
   const record = asRecord(input);
   if (!record) {
-    return { ok: false, error: "core_memory expects an object with an 'op' field." };
+    return { ok: false, error: `core_memory expects an object with an 'op' field.${helpPointer()}` };
   }
   const op = record.op;
   if (typeof op !== "string" || !OPS.includes(op as CoreMemoryOp)) {
     return {
       ok: false,
-      error: `unknown op ${JSON.stringify(record.op)}; expected one of: ${OPS.join(", ")}.`,
+      error:
+        `unknown op ${JSON.stringify(record.op)}; expected one of: ${[...OPS, "help"].join(", ")}.` +
+        helpPointer(),
     };
   }
   if (op === "who") return { ok: true, request: { op: "who" } };
@@ -450,7 +470,8 @@ function buildRequest(input: unknown): RequestParse {
         ok: false,
         error:
           `admin action ${JSON.stringify(record.action)} is not available through the tool ` +
-          `(expected one of: ${AGENT_ADMIN_ACTIONS.join(", ")}).`,
+          `(expected one of: ${AGENT_ADMIN_ACTIONS.join(", ")}); other maintenance is engine-only.` +
+          helpPointer("admin"),
       };
     }
     const args = asRecord(record.args) ?? undefined;
@@ -467,7 +488,7 @@ function buildRequest(input: unknown): RequestParse {
   if (op === "store") {
     const text = record.text;
     if (typeof text !== "string" || text.trim() === "") {
-      return { ok: false, error: "store requires a non-empty string 'text'." };
+      return { ok: false, error: `store requires a non-empty string 'text'.${helpPointer("store")}` };
     }
     const target =
       typeof record.target === "string" && record.target.trim()
@@ -495,14 +516,14 @@ function buildRequest(input: unknown): RequestParse {
         ? record.query.trim()
         : undefined;
     if (!id && !q) {
-      return { ok: false, error: "forget requires 'id' or 'query'." };
+      return { ok: false, error: `forget requires 'id' or 'query'.${helpPointer("forget")}` };
     }
     const t =
       typeof record.target === "string" && record.target.trim()
         ? record.target.trim()
         : undefined;
     if (t !== undefined && t !== "self" && t !== "global") {
-      return { ok: false, error: "forget 'target' must be 'self' or 'global'." };
+      return { ok: false, error: `forget 'target' must be 'self' or 'global'.${helpPointer("forget")}` };
     }
     return {
       ok: true,
@@ -523,11 +544,11 @@ function buildRequest(input: unknown): RequestParse {
     if (!id) {
       return {
         ok: false,
-        error: "feedback requires a non-empty string 'id'.",
+        error: `feedback requires a non-empty string 'id'.${helpPointer("feedback")}`,
       };
     }
     if (typeof record.useful !== "boolean") {
-      return { ok: false, error: "feedback requires a boolean 'useful'." };
+      return { ok: false, error: `feedback requires a boolean 'useful'.${helpPointer("feedback")}` };
     }
     return { ok: true, request: { op: "feedback", id, useful: record.useful } };
   }
@@ -535,7 +556,7 @@ function buildRequest(input: unknown): RequestParse {
   if (op === "episode") {
     const summary = record.summary;
     if (typeof summary !== "string" || summary.trim() === "") {
-      return { ok: false, error: "episode requires a non-empty string 'summary'." };
+      return { ok: false, error: `episode requires a non-empty string 'summary'.${helpPointer("episode")}` };
     }
     const tags = asStringArray(record.tags);
     const sessionId =
@@ -547,7 +568,7 @@ function buildRequest(input: unknown): RequestParse {
         ? record.target.trim()
         : undefined;
     if (t !== undefined && t !== "self" && t !== "global") {
-      return { ok: false, error: "episode 'target' must be 'self' or 'global'." };
+      return { ok: false, error: `episode 'target' must be 'self' or 'global'.${helpPointer("episode")}` };
     }
     return {
       ok: true,
@@ -612,7 +633,7 @@ function buildRequest(input: unknown): RequestParse {
       };
     });
     if (memories !== undefined && memories.some((memory) => memory.text.trim() === "")) {
-      return { ok: false, error: "dream: every entry in 'memories' needs a non-empty 'text'." };
+      return { ok: false, error: `dream: every entry in 'memories' needs a non-empty 'text'.${helpPointer("dream")}` };
     }
     return {
       ok: true,
@@ -1011,6 +1032,9 @@ export default {
       input: unknown,
       toolArg?: unknown,
     ): Promise<{ content: string }> {
+      // `help` never reads or writes memory, so it needs no session, no agent and no engine.
+      const helpRecord = asRecord(input);
+      if (helpRecord?.op === "help") return { content: helpText(helpRecord.topic) };
       const sessionID = resolveSessionID(toolArg);
       if (!sessionID) {
         return {
@@ -1065,7 +1089,7 @@ export default {
           error instanceof InvalidConfigurationError
             ? `${error.name} (${error.code}): ${error.message}`
             : describeError(error);
-        return { content: `ERROR: ${message}` };
+        return { content: `ERROR: ${message}${helpPointer(parsed.request.op)}` };
       }
     }
 

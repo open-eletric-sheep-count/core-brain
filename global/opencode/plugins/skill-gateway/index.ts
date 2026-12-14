@@ -1,6 +1,6 @@
 // skill-gateway — OpenCode V2 plugin: the search as a TOOL, not only a command.
 //
-// The index and the scoring live in `skill-gateway.mjs` beside this file (one job each); this plugin
+// The index and the scoring live in `skill-gateway.mts` beside this file (one job each); this plugin
 // only puts them in front of an agent as tools, with the house rules (see the `opencode-plugin` skill):
 // short descriptions that point at help, and help that carries the detail so a session is not paying
 // for documentation it did not ask for.
@@ -10,9 +10,9 @@
 // `OpenCode/opencode/packages/plugin/src/promise/tool.ts` but had not been exercised in this house
 // before this file; the first session that calls `skills_search` proves it.
 
-import { findSkills } from "./skill-gateway.mjs";
+import { findSkills, skillEffect } from "./skill-gateway.mts";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 /** The plugin's own config, read once: the sources, and who may see which skill. */
 let CONFIG: { skills?: Record<string, { agents?: string[] }> } = {};
@@ -74,7 +74,7 @@ the only way a skill's rules reach a session.`,
   index: `index
 
 Built from the folders in \`config.json\` (\`sources\`, first folder wins) and refreshed by the
-\`crontab\` plugin — a \`type: "script"\` schedule runs \`node skill-gateway.mjs build\` every 30 seconds,
+\`crontab\` plugin — a \`type: "script"\` schedule runs \`node skill-gateway.mts build\` every 30 seconds,
 so no watcher lives here. The file is \`~/.local/state/opencode/skills-index.json\`; the synonyms taken
 from the system thesaurus sit beside it, in \`skills-synonyms.json\`.
 
@@ -98,6 +98,49 @@ interface ToolContextLike {
       add: (tool: unknown) => void;
     }) => void) => Promise<unknown>;
   };
+  agent?: { get?: (input: { agentID: string }) => Promise<unknown> };
+  session?: { get?: (input: { sessionID: string }) => Promise<unknown> };
+}
+
+/** What a tool call tells about its caller. */
+interface CallContext {
+  agent?: string;
+  sessionID?: string;
+}
+
+/** The `permissions` of an API answer, whether it came wrapped (`{ data }`) or bare. */
+function permissionsOf(answer: unknown): unknown[] {
+  const value = (answer as { data?: unknown } | undefined)?.data ?? answer;
+  const rules = (value as { permissions?: unknown } | undefined)?.permissions;
+  return Array.isArray(rules) ? rules : [];
+}
+
+/**
+ * Which skills the caller may see. A skill must pass BOTH gates:
+ *
+ * 1. OpenCode's own permissions — the agent's rules, then the session's, for `action: "skill"`. A skill
+ *    they DENY is hidden: an agent must not find, nor learn the path of, a skill it is not allowed to
+ *    load (USER, 2026-12-14). "ask" stays visible, because it can be approved.
+ * 2. The plugin's own `skills.<id>.agents` map (focus, see `allowedFor`).
+ *
+ * If the rules cannot be read the first gate is skipped and the reason logged: the skill tool still
+ * enforces the permission when a skill is loaded, so the search degrades to what it showed before.
+ */
+async function visibleFor(ctx: ToolContextLike, call: CallContext | undefined): Promise<(id: string) => boolean> {
+  const agent = String(call?.agent ?? "");
+  let rules: unknown[] | null = null;
+  try {
+    const agentRules = agent && ctx.agent?.get ? permissionsOf(await ctx.agent.get({ agentID: agent })) : [];
+    const sessionRules = call?.sessionID && ctx.session?.get
+      ? permissionsOf(await ctx.session.get({ sessionID: call.sessionID }))
+      : [];
+    rules = [...agentRules, ...sessionRules];
+    if (rules.length === 0) rules = null;
+  } catch (error) {
+    console.error(`[skill-gateway] permissions of agent "${agent}" unreadable: ${String((error as Error)?.message ?? error)}`);
+    rules = null;
+  }
+  return (id: string) => allowedFor(id, agent) && (rules === null || skillEffect(rules, id) !== "deny");
 }
 
 export default {
@@ -118,10 +161,9 @@ export default {
           },
           required: ["query"],
         },
-        execute: async (input: { query?: string; limit?: number }, context?: { agent?: string }) => {
-          const agent = String(context?.agent ?? "");
-          const found = findSkills(input?.query ?? "", input?.limit ?? 5)
-            .filter(({ skill }) => allowedFor(skill.id, agent));
+        execute: async (input: { query?: string; limit?: number }, context?: CallContext) => {
+          const visible = await visibleFor(ctx, context);
+          const found = findSkills(input?.query ?? "", input?.limit ?? 5, visible);
           if (found.length === 0) return text(`nothing matches "${input?.query ?? ""}" — run help index`);
           // Name, description and path — the same description the agent used to receive straight from
           // the skill list, now only for the ones that fit, plus where the file lives (USER, 2026-12-12).
@@ -144,14 +186,13 @@ export default {
           properties: { skill: { type: "string", description: "The skill id, as skills_search shows it." } },
           required: ["skill"],
         },
-        execute: async (input: { skill?: string }, context?: { agent?: string }) => {
+        execute: async (input: { skill?: string }, context?: CallContext) => {
           const id = String(input?.skill ?? "");
+          // Same gates as the search. A skill this agent may not see answers exactly like one that does
+          // not exist: the answer must not confirm that it is there, nor where.
+          const visible = await visibleFor(ctx, context);
           const skill = loadSkill(id);
-          if (!skill) return text(`no skill called "${id}" — run help index`);
-          // Same rule as the search: a skill named in the config belongs to the agents listed there.
-          if (!allowedFor(skill.id, String(context?.agent ?? ""))) {
-            return text(`skill "${id}" is not for this agent — run help index`);
-          }
+          if (!skill || !visible(skill.id)) return text(`no skill called "${id}" — run help index`);
           return text(`${skill.id}\n${skill.path}\n\n${skill.description}`);
         },
       });

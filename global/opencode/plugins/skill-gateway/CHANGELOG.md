@@ -1,6 +1,7 @@
 # skill-gateway — changelog
 
-Pushed into sessions when the version moves: a change here is a change in what an agent can call.
+A change here is a change in what an agent can call. The agent-relevant part of each change is also
+added to `global/opencode/changelogs.d/core-brain.changelog-feed.json`, the feed the `changelog` plugin delivers to sessions.
 
 ## 1.0.0 — 2026-12-12
 

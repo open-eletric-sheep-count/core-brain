@@ -27,14 +27,18 @@
 
 import {
   aliveOn,
+  CONFIG_SECTION,
+  configFileFor,
   engineOfRow,
   depthOf,
-  enginesOf,
   judge,
   limitsFor,
   openReservations,
+  resolveOptions,
+  sectionOf,
   type EngineLimits,
   type Reservation,
+  type ResolvedOptions,
   type SessionRow,
 } from "./launch-rules.ts";
 
@@ -76,16 +80,6 @@ interface PluginContext {
   permission?: { hook?: (name: "evaluate", cb: (event: PermissionEvaluation) => Promise<void> | void) => Promise<Registration> };
 }
 
-interface ResolvedOptions {
-  enabled: boolean;
-  launchActions: string[];
-  launchTools: string[];
-  maxLaunchMinutes: number;
-  configPaths: string[];
-  /** Provider id (case ignored, exact) -> limits. No entry = no limit. */
-  engines: Record<string, EngineLimits>;
-}
-
 interface AgentFacts {
   provider?: string;
   mode?: string;
@@ -117,17 +111,6 @@ interface GuardState {
 }
 
 const STATE_KEY = "__opencodeAgentModelGuardState";
-
-const DEFAULTS: ResolvedOptions = {
-  enabled: true,
-  launchActions: ["task", "subagent"],
-  launchTools: ["task", "subagent"],
-  maxLaunchMinutes: 30,
-  configPaths: [],
-  // No limits by default (USER, 2026-12-12): this plugin ships in a public framework, and a default
-  // that refuses launches would break the flows of people who never asked for a guard.
-  engines: {},
-};
 
 function stateFor(): GuardState {
   const g = globalThis as unknown as Record<string, unknown>;
@@ -182,41 +165,17 @@ function providerOf(value: unknown): string | undefined {
   return undefined;
 }
 
-function resolveOptions(raw: Record<string, unknown> | undefined): ResolvedOptions {
-  const o = raw ?? {};
-  const list = (value: unknown, fallback: string[]): string[] => {
-    if (Array.isArray(value)) {
-      const items = value.filter((v): v is string => typeof v === "string" && v.length > 0);
-      return items.length > 0 ? items : fallback;
-    }
-    return fallback;
-  };
-  const minutes = typeof o.maxLaunchMinutes === "number" && o.maxLaunchMinutes > 0 ? o.maxLaunchMinutes : DEFAULTS.maxLaunchMinutes;
-  return {
-    enabled: o.enabled === undefined ? DEFAULTS.enabled : o.enabled === true,
-    launchActions: list(o.launchActions, DEFAULTS.launchActions),
-    launchTools: list(o.launchTools, DEFAULTS.launchTools),
-    maxLaunchMinutes: minutes,
-    configPaths: list(o.configPaths, DEFAULTS.configPaths),
-    engines: enginesOf(o.engines),
-  };
-}
-
-const CONFIG_SECTION = "agentModelGuard";
-
 /**
  * The `agentModelGuard` section of core-brain's global config — `$CORE_BRAIN_HOME/config.json`, else
  * `~/.config/core-brain/config.json`. A missing file or section answers an empty object: no limits.
+ * The path and the section rules live in launch-rules.ts, shared with `guard.mts help`.
  */
 async function globalSection(): Promise<{ file: string; section: Record<string, unknown> }> {
   const os = await import("node:os");
-  const path = await import("node:path");
-  const root = process.env.CORE_BRAIN_HOME ?? path.join(os.homedir(), ".config", "core-brain");
-  const file = path.join(root, "config.json");
+  const file = configFileFor(process.env, os.homedir());
   try {
     const fs = await import("node:fs");
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-    return { file, section: asRecord(parsed[CONFIG_SECTION]) ?? {} };
+    return { file, section: sectionOf(JSON.parse(fs.readFileSync(file, "utf8"))) };
   } catch {
     return { file, section: {} };
   }

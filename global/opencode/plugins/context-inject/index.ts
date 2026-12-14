@@ -118,27 +118,6 @@ const ALL_AGENTS = "ALL";
 
 const LOG_TAG = "[context-inject]";
 
-/**
- * The agent-facing changelog — what changed recently and what must not be done the old way.
- *
- * It is PUSHED, not offered: a session carrying a stale instruction never thinks to ask for the
- * news (measured 2026-11-30: three sessions concluded `core_memory` had disappeared and stopped
- * writing, because the how-to they had been given at birth was old). The file's first line carries
- * the version; each session that has not seen that version receives it once, on its next prompt.
- */
-const CHANGELOG_FILE = "AGENT_CHANGELOG.md";
-const CHANGELOG_MARKER = "[agent-changelog]";
-const CHANGELOG_STATE = path.join(
-  os.homedir(),
-  ".local",
-  "state",
-  "opencode",
-  "context-inject",
-  "changelog.json",
-);
-/** Entries kept in the seen-file before the oldest are dropped (deleted sessions never return). */
-const CHANGELOG_STATE_LIMIT = 400;
-
 function resolvePluginDir(ctx: InjectContextPluginContext): string {
   const candidates: string[] = [];
   try {
@@ -343,13 +322,13 @@ async function deliverInjection(
   what: string,
   sessionID: string,
   println: (m: string) => void,
-): Promise<boolean> {
-  if (!block) return false;
+): Promise<void> {
+  if (!block) return;
   if (typeof ctx.session.synthetic === "function") {
     try {
       await ctx.session.synthetic({ sessionID, text: block });
       println(`${what}: delivered as synthetic message in session ${sessionID}`);
-      return true;
+      return;
     } catch (e) {
       println(
         `${what}: synthetic delivery failed (${JSON.stringify(e)}) — falling back to prompt prepend`,
@@ -361,7 +340,6 @@ async function deliverInjection(
     );
   }
   prependToPromptText(event, block, what, sessionID, println);
-  return true;
 }
 
 /** LEGACY (0.1.0 fallback): prepend `prefix` to the user prompt text. */
@@ -495,73 +473,6 @@ async function resolveSessionAgent(
 }
 
 // ---------------------------------------------------------------------------
-// Agent changelog: pushed once per version, per session.
-// ---------------------------------------------------------------------------
-
-interface AgentChangelog {
-  version: string;
-  body: string;
-}
-
-/**
- * Reads `<pluginDir>/AGENT_CHANGELOG.md` and its version.
- *
- * The version lives on the first line as `<!-- version: X -->`; the rest is what gets delivered. A
- * file without that line is ignored on purpose — an unversioned changelog could never be delivered
- * "once", and would repeat itself on every prompt.
- */
-function readAgentChangelog(pluginDir: string): AgentChangelog | null {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(path.join(pluginDir, CHANGELOG_FILE), "utf8");
-  } catch {
-    return null;
-  }
-  const match = raw.match(/^<!--\s*version:\s*([^\s>]+)\s*-->\s*\n?/);
-  if (!match) return null;
-  const body = raw.slice(match[0].length).trim();
-  return body ? { version: match[1], body } : null;
-}
-
-/** sessionID → version already delivered. A read failure degrades to "nothing seen". */
-function readChangelogSeen(): Record<string, string> {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(CHANGELOG_STATE, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === "string") out[key] = value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-/** Marks one session as served, trimming the oldest entries so the file cannot grow forever. */
-function markChangelogSeen(
-  sessionID: string,
-  version: string,
-  println: (m: string) => void,
-): void {
-  const seen = readChangelogSeen();
-  delete seen[sessionID];
-  seen[sessionID] = version;
-  const keys = Object.keys(seen);
-  if (keys.length > CHANGELOG_STATE_LIMIT) {
-    for (const key of keys.slice(0, keys.length - CHANGELOG_STATE_LIMIT)) delete seen[key];
-  }
-  try {
-    fs.mkdirSync(path.dirname(CHANGELOG_STATE), { recursive: true });
-    const temporary = `${CHANGELOG_STATE}.tmp`;
-    fs.writeFileSync(temporary, `${JSON.stringify(seen, null, 2)}\n`, "utf8");
-    fs.renameSync(temporary, CHANGELOG_STATE);
-  } catch (e) {
-    println(`changelog: could not record the served version (${JSON.stringify(e)})`);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Plugin definition.
 // ---------------------------------------------------------------------------
 
@@ -681,29 +592,6 @@ export default {
               `session.compacted: window open, nothing configured/loaded to inject ` +
                 `(sessionID=${sessionID}, compaction=${scan.lastCompletedCompactionId}, agent=${agent ?? "unknown"})`,
             );
-          }
-        }
-
-        // --- Agent changelog: the version is checked on EVERY prompt, the delivery happens once.
-        // A session carrying an old instruction never asks for the news — measured 2026-11-30,
-        // when three sessions concluded that `core_memory` had disappeared and stopped writing —
-        // so the news is pushed to it, once per version, without anyone opening a new session.
-        const changelog = readAgentChangelog(pluginDir);
-        if (changelog) {
-          const seen = readChangelogSeen();
-          if (seen[sessionID] !== changelog.version) {
-            const delivered = await deliverInjection(
-              ctx,
-              event,
-              `${CHANGELOG_MARKER} v${changelog.version}\n\n${changelog.body}`,
-              "Agent changelog",
-              sessionID,
-              println,
-            );
-            if (delivered) {
-              markChangelogSeen(sessionID, changelog.version, println);
-              injected.push("changelog");
-            }
           }
         }
 

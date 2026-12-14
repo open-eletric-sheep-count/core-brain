@@ -5,6 +5,100 @@ Newest on top.
 
 ## [Unreleased]
 
+- **The plugins' command lines and new tests are TypeScript (2026-12-14).** `feed.mjs`, `changelog.mjs`,
+  `skill-gateway.mjs`, `crontab.mjs` and `guard.mjs` are now `.mts`, typed, and Node runs them as they are
+  (type stripping, Node 24, the version the installer already requires); so are the help tests
+  (`agent-model-guard`, `crontab`, `core-brain`, `todo-list`), the two selftests above, `crontab`'s
+  `schedule.selftest`, the MCP `transport.selftest` and todo-list's `ordering`/`tool` tests. The commands are
+  `node changelog.mts check|show|stale|help`, `node skill-gateway.mts build|search|list|show|where`,
+  `node crontab.mts help|status` and `node guard.mts help`. The MCP server is `mcp/server.mts`; `mcp/server.js`
+  stays as a one-line import of it, so the MCP command in existing installs keeps working unchanged; the
+  shipped `skills-index` job calls the new name, todo-list's `npm test` runs `tests/*.test.{mjs,mts}`, and the agent feed (`core-brain 2026-12-14.1`)
+  carries the `crontab.mjs`/`guard.mjs` renames. **Proof:** `tsc --strict` clean on the converted files
+  (each plugin's `index.ts` included); every suite green with the same counts as before the rename.
+- **Agent changelog files are named `<source>.changelog-feed.json` (2026-12-13).** The name says what
+  the file is. The `changelog` plugin reads only `*.changelog-feed.json` in `changelogs.d/`; any other file
+  there — such as a `core-brain.json` left by an earlier install — is ignored, and `changelog.mjs check`
+  refuses a file without the suffix. **Proof:** selftest 32/32 (new check: a file without the suffix is
+  not delivered); the mutation «accept any .json» fails it.
+- **crontab: a script job's `cwd` may be relative or start with `~` (2026-12-13).** `spawn` takes `cwd`
+  literally, so `~/.config/…` made the job fail to start (ENOENT); `resolveCwd` now expands `~` and
+  resolves a relative path against the plugin's folder. The shipped `skills-index` job uses
+  `../skill-gateway`, so the shared config names nobody's home. **Proof:** `test/schedule.selftest.mts`
+  green with 5 new checks (including «the shared config names no home», which fails with the old `~` value).
+
+- **`crontab` and `agent-model-guard` print their own help, with the configuration read live (2026-12-13).**
+  `node plugins/crontab/crontab.mts help` prints the house layout (what it does, when it runs, configured
+  now, accepted commands, where it is configured, where to look, when it is refused) with every job read
+  from `config.json` through the plugin's own `parseConfig`; `crontab.mts status` prints each job's last run
+  (`state.json`) and its last `sessions.log` line; `--config <path>` / `CRONTAB_CONFIG` selects another file.
+  `node plugins/agent-model-guard/guard.mts help` prints the config file in use, `enabled`, every engine's
+  `maxDepth`/`maxChildren` («no limit» for an unlisted engine), the log and the ledger; the option
+  resolution (`resolveOptions`, `configFileFor`, `sectionOf`) moved into `launch-rules.ts`, so the help and
+  the plugin share one code path. `launch-ledger.sh help` prints the same layout, and a non-numeric N is
+  refused (exit 2) instead of crashing. All read-only. **Proof:** crontab `test/schedule.selftest.mts`
+  green, new `test/help.test.mts` 25/25; guard selftest 30/30, new `test/help.test.mts` 28/28; the
+  mutations «fixed interval» and «maxChildren printed from maxDepth» fail 3 and 4 checks.
+
+- **Short tool descriptions, detail behind help: `core_help`, `core_memory {op:"help"}`, `todo_help`
+  (2026-12-13).** House rule: a tool listing carries one or two sentences ending with "Run <x>_help for
+  details."; the detail moves, unchanged in substance, to help topics, and every refusal ends with the
+  topic that documents its rule.
+  - MCP server (`core-brain/mcp/server.js`): new `core_help { topic? }` (topics `core_recall`,
+    `core_status`, `core_doctor`, `core_receipt`, `scope`); the four descriptions went from 290/141/79/67
+    chars to 125/86/57/94 (+66 for `core_help`); argument and engine refusals end with
+    `— core_help <tool>`.
+  - `core_memory` (`core-brain/index.ts`): help is an OP (`{ op: "help", topic? }`), not a new tool —
+    the tool is first-class (`codemode: false`), so a second tool would cost its schema in every request.
+    Topics: every op plus `identity` and `spaces`; help needs no session or engine and touches no memory.
+    Description 1998 → 181 chars, input schema 3791 → 1974 chars. Validation and engine refusals end
+    with `— core_memory {op:"help", topic:"<op>"}` (the ceiling refusal still names the limit and the cut).
+  - `todo` (`todo-list/index.ts`): description 2156 → 173 chars — it still says there is no `add` op and
+    that `write` replaces the WHOLE list (read first); new `todo_help { topic? }` in the same transform
+    (topics `read`, `write`, `update`, `remove`, `clear`, `ordering`, `structure`, `statuses`). Ordering
+    refusals end with `— todo_help ordering`, the `add` refusal and an all-rejected write with
+    `— todo_help write`, a corrupt/unreadable store with `— todo_help clear`, an unknown op with
+    `— todo_help`. The shared law library `lib/todo-laws` is untouched (the Orca copy has no `todo_help`).
+    `shims.d.ts` gains the `@opencode/plugin/rpc` declaration, so the todo-list typecheck passes again.
+  - `context-inject`: `TODO_TOOL_HOWTO.md` shortened to the rules most often broken plus `todo_help`, and
+    its wrong example (`op: "add"`) removed; `CORE_BRAIN_HOWTO.md` points at `core_memory {op:"help"}`.
+  - Feed `changelogs.d/core-brain.changelog-feed.json` 2026-12-13.3.
+  **Proof:** `bash mcp/check.sh` transport 33/33 (was 18/18; mutation: the old `server.js` fails 5 new
+  checks, then the probe crashes on the missing `core_help`); `bash check.sh` adds `test/help.selftest.mts` 47/47 (the old `index.ts` fails it);
+  todo-list `node --test "tests/*.test.{mjs,mts}"` 120/120 with the new `tests/help.test.mts` (18; all fail on the
+  old `index.ts`); todo-list `check.sh` passes.
+
+- **New OpenCode-only plugin: `changelog` — every session is told, once, what changed (2026-12-13).**
+  Each project ships one JSON feed (`global/opencode/changelogs.d/<source>.changelog-feed.json`, installed into
+  `~/.config/opencode/changelogs.d/`); the plugin reads them all. On each admitted prompt it delivers,
+  as one durable synthetic message, the entries the session has not seen — newer than its last seen
+  version, or, for a session never seen, since the older of its creation day and today minus
+  `recentDays` (7), at most `maxEntries` (5) per feed. When a call (direct or inside Code Mode's
+  `execute`) contains a name a feed marks as `renamed`, the session is told the new one, once. Tools
+  `changelog { source?, since? }` and `changelog_help { topic? }`; CLI `changelog.mjs check|show|stale|help`.
+  Deliveries are claimed with a `wx` file, so the 8 instances OpenCode loads deliver once. Why: on
+  2026-12-13 a session reopened after the Jarvis rename kept using `voice_temporary_*` — the Jarvis
+  notice lived in one model call's system prompt, and the core-brain one sent its whole file and was
+  never bumped. **Proof:** `node --experimental-strip-types test/changelog.selftest.mjs` 31/31; the
+  mutations «claim always wins» (8 deliveries, warning repeated) and «no date filter» (old entries on a
+  new session) each fail 3 checks.
+
+- **`context-inject` no longer pushes the agent changelog; the `core-brain.changelog-feed.json` feed replaces it
+  (2026-12-13).** The `[agent-changelog]` delivery (constants, helpers and the block in the prompt hook)
+  and `AGENT_CHANGELOG.md` are removed from `context-inject` (0.2.0); its file stopped at 2026-12-01.1
+  and never carried the later changes. The agent-facing entries now live in
+  `global/opencode/changelogs.d/core-brain.changelog-feed.json` (the format the `changelog` plugin reads), with the four
+  old entries plus what never reached the agents: crontab `everySeconds`/`type: script`, the
+  `skills_search`/`skills_load`/`skills_help` tools, the `skill-usage` reminder, the `agent-model-guard`
+  refusals and episodes/dreams in `memory.db`. The installer copies `global/opencode/` as a whole, so the
+  feed lands in `~/.config/opencode/changelogs.d/` with no installer change. The old state file
+  `~/.local/state/opencode/context-inject/changelog.json` is simply no longer used (not deleted).
+  **Proof:** `tests/test_install.py` gains a test that the OpenCode install places
+  `changelogs.d/core-brain.changelog-feed.json` with `source` `core-brain`; the context-inject `check.sh` passes.
+  `deliverInjection` went back to `Promise<void>` (its boolean existed only for the changelog), so the
+  OpenCode `index.ts` is again byte-identical to `global/codex/adapters/context-inject/index.ts` and
+  `node tests/codex-context-inject.mjs` passes 6/6 (it failed 5/6 before).
+
 - **New OpenCode-only plugin: `agent-model-guard` — launch limits per engine (2026-12-13).** Moved here
   from taulukko/project-generator. For each engine (the provider the CHILD runs on) it refuses a launch
   that would pass `maxDepth`, or when the launching session already has `maxChildren` children alive
@@ -81,8 +175,8 @@ Newest on top.
   and created `skill-first-seen.json` with the 75 installed skills.
 
 > **Agents:** the changes that alter how you must work — new tools, new rules, paradigm changes — are
-> also collected in `global/opencode/plugins/context-inject/AGENT_CHANGELOG.md`, which the
-> `context-inject` plugin pushes into every session once per version. This file stays the full
+> also collected in `global/opencode/changelogs.d/core-brain.changelog-feed.json`, which the `changelog` plugin
+> delivers to every session (only the entries it has not seen yet). This file stays the full
 > history; that one stays short and instructive on purpose.
 
 ### Added — 2026-12-03 (core-brain — the memory layer can be watched: an opt-in injection log)

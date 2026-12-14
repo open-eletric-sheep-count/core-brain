@@ -163,6 +163,9 @@ things must be true:
   pass looks silent.
 - **Nothing is a hard requirement:** with the scheduler off, the dream still runs on demand
   (`dream.sh now`).
+- **What is configured now:** `node ~/.config/opencode/plugins/crontab/crontab.mts help` prints every
+  job (type, interval, agent or command, enabled) read from that `config.json`; `… status` prints each
+  job's last run and its last `sessions.log` line. Both are read-only.
 
 ### 3.3 The launch guard (optional) — `agent-model-guard`, OpenCode only
 
@@ -192,6 +195,22 @@ To limit an engine, edit the section — the installer never overwrites it:
 The counts come from the local OpenCode service (`~/.local/state/opencode/service.json`, 127.0.0.1
 only); without it the launch passes. Do not register the plugin in `opencode.json`. Details, the
 refusal messages and the launch ledger (`launch-ledger.sh`): `global/opencode/plugins/agent-model-guard/README.md`.
+To see the limits in force (read from the same section, read-only):
+`node ~/.config/opencode/plugins/agent-model-guard/guard.mts help`.
+
+### 3.4 What changed, told to the agents — `changelog`, OpenCode only
+
+`plugins/changelog` reads every JSON feed in `~/.config/opencode/changelogs.d/` and tells each session,
+once, the entries it has not seen (as a message in the transcript), and the new name when a call still
+uses a renamed one. Core-brain ships `changelogs.d/core-brain.changelog-feed.json`; other projects (Jarvis, your own)
+ship theirs the same way, from their `global/opencode/changelogs.d/`. Nothing to configure; to check
+the installed feeds:
+
+```bash
+node ~/.config/opencode/plugins/changelog/changelog.mts check
+```
+
+Feed format, options and the log: `global/opencode/plugins/changelog/README.md`.
 
 ## 4. Install Codex
 

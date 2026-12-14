@@ -1,4 +1,4 @@
-// test/schedule.selftest.mjs — the rules behind the scheduler, with no timer and no session.
+// test/schedule.selftest.mts — the rules behind the scheduler, with no timer and no session.
 //
 // What is pinned:
 //   1. a disabled config fires nothing, whatever the schedules say;
@@ -16,9 +16,11 @@
 //  13. a session counts as finished only when its last turn ended and nothing ran after it;
 //  14. only the scheduler's own finished sessions are reaped, and the log line keeps the error.
 
+import fs from "node:fs";
 import {
   parseConfig,
   intervalSeconds,
+  resolveCwd,
   dueSchedules,
   formatTimestamp,
   titleFor,
@@ -218,6 +220,17 @@ check("a clean assistant message invents no error",
 check("an error without a message is not turned into one",
   digestFromMessages([{ type: "assistant", error: { type: "ProviderError" }, content: [] }]).errors.length === 0,
   "an empty message became an error");
+
+// --- cwd of a script job: `~` and relative paths (spawn takes cwd literally).
+check("cwd absent = the plugin folder", resolveCwd(undefined, "/p/crontab", "/h") === "/p/crontab", resolveCwd(undefined, "/p/crontab", "/h"));
+check("cwd ~/x = the home", resolveCwd("~/.config/x", "/p/crontab", "/h") === "/h/.config/x", resolveCwd("~/.config/x", "/p/crontab", "/h"));
+check("cwd relative = beside the plugin", resolveCwd("../skill-gateway", "/p/crontab", "/h") === "/p/skill-gateway", resolveCwd("../skill-gateway", "/p/crontab", "/h"));
+check("cwd absolute = as written", resolveCwd("/srv/x", "/p/crontab", "/h") === "/srv/x", resolveCwd("/srv/x", "/p/crontab", "/h"));
+{
+  const shipped = JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8"));
+  const homeBound = (shipped.schedules ?? []).filter((s) => typeof s.cwd === "string" && (s.cwd.startsWith("~") || s.cwd.startsWith("/home/")));
+  check("the shared config names no home", homeBound.length === 0, homeBound.map((s) => `${s.id}: ${s.cwd}`).join(", "));
+}
 
 console.log(failures === 0 ? "CRONTAB OK" : `CRONTAB FAILED (${failures})`);
 process.exitCode = failures === 0 ? 0 : 1;

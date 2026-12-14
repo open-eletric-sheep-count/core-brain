@@ -29,8 +29,8 @@
       "type": "script",
       "everySeconds": 30,
       "enabled": false,
-      "command": "node skill-gateway.mjs build",
-      "cwd": "~/.config/opencode/plugins/skill-gateway",
+      "command": "node skill-gateway.mts build",
+      "cwd": "../skill-gateway",
       "timeoutSeconds": 45
     }
   ]

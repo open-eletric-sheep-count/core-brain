@@ -2,7 +2,7 @@
 #
 # check.sh — Layer-A self-tests for the core-brain plugin (spec §10).
 #
-# Layer 1 (transport.selftest.mjs): spawns mcp/server.js on a disposable
+# Layer 1 (transport.selftest.mts): spawns mcp/server.js on a disposable
 #   CORE_BRAIN_HOME, drives the real newline-delimited JSON-RPC 2.0
 #   conversation (initialize -> notifications/initialized -> tools/list ->
 #   tools/call) and asserts the five-tool surface, the global-only recall, the
@@ -30,6 +30,6 @@ trap cleanup EXIT
 
 status=0
 echo "core-brain Layer-A self-tests: transport + engine"
-node "$DIR/test/transport.selftest.mjs" || status=1
+node "$DIR/test/transport.selftest.mts" || status=1
 node "$DIR/test/engine.selftest.mjs" || status=1
 exit "$status"

@@ -263,4 +263,18 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
-echo "core-brain check.sh: matrix 13/13 + probes + hooks + timeline + dedupe + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions (CORE_BRAIN_HOME cleaned up)"
+# --- 14. Suite J: core_memory help (house rule, USER 2026-12-13) ---------------
+# Short description pointing at `core_memory {op:"help"}`; help with no topic, per topic and for an
+# unknown topic; no rule of the old long description lost; refusals end with the help pointer.
+HELP_LOG="$CORE_BRAIN_HOME/help.log"
+if ! run_script "$DIR/test/help.selftest.mts" "$HELP_LOG"; then
+  status=1
+fi
+cat "$HELP_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: help FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+echo "core-brain check.sh: matrix 13/13 + probes + hooks + timeline + dedupe + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions + help (CORE_BRAIN_HOME cleaned up)"

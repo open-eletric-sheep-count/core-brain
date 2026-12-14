@@ -197,6 +197,114 @@ function probeToolArgOnce(toolArg: unknown, sessionID: string | null): void {
 }
 
 // ---------------------------------------------------------------------------
+// Help (house rule, USER 2026-12-13): the `todo` listing carries a SHORT description; the
+// detail lives behind `todo_help { topic? }`, and every refusal ends by naming the topic.
+// ---------------------------------------------------------------------------
+
+/** The suffix every refusal ends with: the help topic that documents the rule. */
+function helpPointer(topic?: string): string {
+  return topic ? ` — todo_help ${topic}` : " — todo_help";
+}
+
+const TODO_DESCRIPTION =
+  "This session's todo list, shown live to the user. There is no `add` op: `write` REPLACES the " +
+  "WHOLE list — `read` first, then send every item back. Run todo_help for details.";
+
+const TODO_HELP = `todo — this session's todo list (the sidebar panel shows it live to the user).
+
+Ops (tool \`todo\`, field \`op\`)
+  read    return the current list, with ids, numbers, depth and any issues
+  write   replace the WHOLE list with \`items\` (an empty array clears it)
+  update  change content/status/priority/depth of items addressed by \`id\`
+  remove  delete items by \`id\`
+  clear   delete the whole list
+
+THERE IS NO \`add\` OP: to add an item, \`read\`, insert it where it belongs, \`write\` the WHOLE list.
+Item texts are read by the user: plain, user-friendly language, no internal jargon.
+
+Topics: read · write · update · remove · clear · ordering · structure · statuses
+  todo_help { topic: "ordering" }   the walk-in-order rules every ordering refusal points at`;
+
+const TODO_HELP_TOPICS: Record<string, string> = {
+  read: `read {}
+
+Return the current list: every item with its id, status glyph, generated number, text and priority,
+and any \`issues:\` line. It is the way to VERIFY what you wrote. Absent, empty, corrupt and
+unreadable stores are four different answers. A stored list that breaks the ordering law is
+announced as an \`issues:\` line (see todo_help ordering).`,
+  write: `write { items: [{ content, status?, priority?, depth? }] }
+
+Replace the whole list with \`items\` (an empty array clears it).
+
+THERE IS NO \`add\` OP — and no way to add an item except \`write\`: call \`read\`, insert the new item
+where it belongs in the list you got back, and send the WHOLE list in \`items\`. A partial list
+deletes whatever you leave out, so never send only the new item.
+
+\`write\` assigns fresh ids to every item (an id already in the store is never reused): call \`read\`
+afterwards to see the ids you now have, and use those for \`update\`/\`remove\`.
+
+Write item texts in plain, user-friendly language — the user reads the panel (no internal jargon).
+An item with no content is skipped; if every item is rejected nothing is written. The candidate list
+must satisfy the ordering rules (todo_help ordering); a rejection changes nothing.`,
+  update: `update { items: [{ id, content?, status?, priority?, depth? }] }
+
+Change content/status/priority/depth of items addressed by \`id\`. Ids are stable integers, never
+reused — always reuse the ids reported by previous calls (\`read\` shows them). An unknown id or an
+invalid value is reported as an issue. All requested changes are validated together against the
+ordering rules (todo_help ordering): one refusal refuses the whole call, and the answer lists the
+other changes that were not applied.`,
+  remove: `remove { items: [{ id }] }
+
+Delete items by \`id\`. Later items renumber and may be re-parented, so a removal that would leave the
+list in a state the ordering rules forbid is refused too (todo_help ordering); a removal that FIXES a
+violation is accepted. Removing every item deletes the list.`,
+  clear: `clear {}
+
+Delete the whole list (the file is removed). It is the only op allowed to discard a store that is
+corrupt or unreadable — its data cannot be recovered; the alternative is to repair the file by hand
+(or fix its permissions). When a task is accepted, ASK the user before clearing: never clear
+without asking.`,
+  ordering: `ordering — the list is one path, walked in order
+
+To START, CLOSE or CANCEL an item, every item before it must already be closed (completed/cancelled)
+or be one of its own ancestors in progress: \`3\`, \`3.1\`, \`3.1.2\` together are fine; \`4.3\` while
+\`3.1\` is in progress, \`1.1\` while \`1\` has not started, closing \`1.4\` while \`1.3\` is pending, or
+closing \`2\` while \`1\` still runs are all refused.
+
+A closed item may not have an open descendant: finish or cancel \`1.1\` before closing or cancelling
+\`1\`.
+
+A pending item may not have a completed or cancelled descendant: start \`1\` (or close it) before
+finishing \`1.1\`, and an item with a closed descendant cannot be set back to pending.
+
+A removal or insertion that would leave any of these states behind is refused too. Rejections change
+nothing: the refusal names the item (number and id) and the item that blocks it.`,
+  structure: `structure — depth and numbering
+
+Sub-steps are nested under their parent, never new roots — set \`depth\` (0 = top level, 1 = child, …)
+and write the child right after its parent. Before adding a new item, look in the list for a fitting
+parent.
+
+Do NOT write numbers like \`1)\` in content — the hierarchical numbering (1, 1.1, 1.1.1…) is generated
+automatically and renumbers itself on insert/remove (a legacy prefix is stripped and reported).
+A level never jumps more than one step below the previous item: a level jump is clamped and
+reported.`,
+  statuses: `statuses — and priorities
+
+Statuses: pending | in_progress | completed | cancelled (glyphs [ ] [~] [x] [!]; completed and
+cancelled are "closed"). Priorities: high | medium | low (medium is the default and is not shown).
+An unknown status or priority is reported as an issue (write falls back to pending / medium).
+Which status changes are allowed depends on the order of the list: todo_help ordering.`,
+};
+
+/** Help text: usage with no topic, a topic's detail, or usage + a note for an unknown topic. */
+function todoHelpText(topic: unknown): string {
+  const t = typeof topic === "string" ? topic.trim() : "";
+  if (t === "") return TODO_HELP;
+  return TODO_HELP_TOPICS[t] ?? `${TODO_HELP}\n\n(no topic called "${t}")`;
+}
+
+// ---------------------------------------------------------------------------
 // Formatting and validation helpers.
 // ---------------------------------------------------------------------------
 
@@ -230,7 +338,9 @@ function orderRejection(
   reverts: ReadonlySet<number>,
 ): string | null {
   const violations = findOrderingViolations(items, starts, closes, reverts);
-  return violations.length === 0 ? null : formatOrderingRejection(violations);
+  return violations.length === 0
+    ? null
+    : formatOrderingRejection(violations) + helpPointer("ordering");
 }
 
 // ---------------------------------------------------------------------------
@@ -259,13 +369,13 @@ function storeRefusal(loaded: BadLoad, mode: "read" | "mutate"): string {
     return (
       `ERROR: the stored list for this session is corrupt (${loaded.path}): ` +
       `${loaded.detail}. ${verb} Run op "clear" to discard it (its data ` +
-      `cannot be recovered), or repair the file by hand.`
+      `cannot be recovered), or repair the file by hand.${helpPointer("clear")}`
     );
   }
   return (
     `ERROR: the stored list for this session could not be read ` +
     `(${loaded.path}): ${loaded.detail}. ${verb} Fix the permissions, or ` +
-    `run op "clear" to discard it.`
+    `run op "clear" to discard it.${helpPointer("clear")}`
   );
 }
 
@@ -525,7 +635,7 @@ function opWrite(sessionID: string, rawItems: TodoOpItem[] | undefined): string 
       withIssues(
         "ERROR: nothing valid to write: every item in the request was rejected.",
         issues,
-      ) + "\nNothing was changed."
+      ) + `\nNothing was changed.${helpPointer("write")}`
     );
   }
   items.forEach((_, index) => clampDepthAt(items, index, issues));
@@ -721,7 +831,7 @@ function opUpdate(
           `${discarded.map((change) => `id ${change.id} ${change.field}`).join(", ")}).`,
       );
     }
-    lines.push(trailer);
+    lines.push(trailer + helpPointer("ordering"));
     return lines.join("\n");
   }
   writeList(sessionID, base);
@@ -820,12 +930,14 @@ async function execute(
         "ERROR: there is no `add` op. To add an item, send the WHOLE list with " +
         "`write`: call `read` first, insert the new item where it belongs, " +
         "and send every item back — a partial list deletes the rest. " +
-        "Nothing was changed.",
+        `Nothing was changed.${helpPointer("write")}`,
     };
   }
   if (typeof op !== "string" || !OPS.includes(op as TodoOp)) {
     return {
-      content: `ERROR: unknown op ${JSON.stringify(parsed.op)}; expected one of: ${OPS.join(", ")}.`,
+      content:
+        `ERROR: unknown op ${JSON.stringify(parsed.op)}; expected one of: ${OPS.join(", ")} ` +
+        `(there is no \`add\`: \`write\` replaces the whole list).${helpPointer()}`,
     };
   }
   const progress = (toolArg as ToolProgressLike | undefined)?.progress;
@@ -893,49 +1005,15 @@ export default {
     const toolRegistration = await ctx.tool.transform((editor) => {
       editor.add({
         name: "todo",
-        description:
-          "Maintain this session's todo list (the sidebar panel shows it " +
-          "live to the user). Write item texts in plain, user-friendly " +
-          "language — the user reads the panel (no internal jargon). " +
-          "Ops: read — return the current list; write — " +
-          "replace the whole list with `items` (an empty array clears it); " +
-          "update — change content/status/priority/depth of items addressed " +
-          "by `id`; remove — delete items by `id`; clear — delete the whole " +
-          "list. THERE IS NO `add` OP — and no way to add an item except " +
-          "`write`: call `read`, insert the new item where it belongs in the " +
-          "list you got back, and send the WHOLE list in `items`. A partial " +
-          "list deletes whatever you leave out, so never send only the new " +
-          "item. `write` assigns fresh ids to every item (an id already in " +
-          "the store is never reused): call `read` afterwards to see the ids " +
-          "you now have, and use those for `update`/`remove`. " +
-          "Structure: sub-steps are nested under their parent, never new " +
-          "roots — set `depth` (0 = top level, 1 = child, …) and write the " +
-          "child right after its parent. Do NOT " +
-          "write numbers like `1)` in content — the hierarchical numbering " +
-          "(1, 1.1, 1.1.1…) is generated automatically and renumbers itself " +
-          "on insert/remove; a level jump is clamped and reported. Statuses: " +
-          "pending | in_progress | completed | cancelled. Priorities: " +
-          "high | medium | low. Ids are stable integers, never reused — " +
-          "always reuse the ids reported by previous calls. " +
-          "Order is one path, walked in order: to START, CLOSE or CANCEL an " +
-          "item, every item before it must already be closed " +
-          "(completed/cancelled) or be one of its own ancestors in progress: " +
-          "`3`, `3.1`, `3.1.2` together are fine; `4.3` while `3.1` is in " +
-          "progress, `1.1` while `1` has not started, closing `1.4` while " +
-          "`1.3` is pending, or closing `2` while `1` still runs are all " +
-          "refused. A closed item may not have an open descendant: finish or " +
-          "cancel `1.1` before closing or cancelling `1`. A pending item may " +
-          "not have a completed or cancelled descendant: start `1` (or close " +
-          "it) before finishing `1.1`, and an item with a closed descendant " +
-          "cannot be set back to pending. A removal or insertion that would " +
-          "leave any of these states behind is refused too. Rejections change " +
-          "nothing.",
+        // The detail that used to sit here (2.5k chars) lives in todo_help (house rule, 2026-12-13).
+        description: TODO_DESCRIPTION,
         input: {
           type: "object",
           properties: {
             op: { type: "string", enum: [...OPS] },
             items: {
               type: "array",
+              description: "write: the WHOLE list. update/remove: items by id.",
               items: {
                 type: "object",
                 properties: {
@@ -946,17 +1024,13 @@ export default {
                   },
                   content: {
                     type: "string",
-                    description:
-                      "Item text. Do NOT prefix numbers like '1)' — the " +
-                      "numbering is generated (a legacy prefix is stripped).",
+                    description: "Plain text for the user; no '1)' prefix.",
                   },
                   status: { type: "string", enum: [...STATUSES] },
                   priority: { type: "string", enum: [...PRIORITIES] },
                   depth: {
                     type: "integer",
-                    description:
-                      "Nesting level: 0 = top, 1 = child, … (never jump " +
-                      "more than one level below the previous item).",
+                    description: "0 = top, 1 = child, … (one level at a time).",
                   },
                 },
               },
@@ -965,6 +1039,23 @@ export default {
           required: ["op"],
         },
         execute: executeAndAnnounce,
+      });
+      // Help never performs an action and never touches the store.
+      editor.add({
+        name: "todo_help",
+        description: "How to use the todo tool. Run it alone or with a topic.",
+        input: {
+          type: "object",
+          properties: {
+            topic: {
+              type: "string",
+              description: "read · write · update · remove · clear · ordering · structure · statuses",
+            },
+          },
+        },
+        execute: async (input: unknown) => ({
+          content: todoHelpText((input as { topic?: unknown } | undefined)?.topic),
+        }),
       });
     });
 

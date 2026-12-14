@@ -22,8 +22,8 @@ plugin that needs something done on a rhythm declares a schedule here. One timer
       "title": "dream-{timestamp}",
       "prompt": "Answer with the single word OK. Do not use tools." },
     { "id": "skills-index", "type": "script", "everySeconds": 30, "enabled": false,
-      "command": "node skill-gateway.mjs build",
-      "cwd": "~/.config/opencode/plugins/skill-gateway",
+      "command": "node skill-gateway.mts build",
+      "cwd": "../skill-gateway",
       "timeoutSeconds": 45 }
   ]
 }
@@ -39,7 +39,9 @@ plugin that needs something done on a rhythm declares a schedule here. One timer
   `everyMinutes` still works and is converted (×60) when `everySeconds` is absent.
 - **`prompt`** — for `type: "prompt"`: the text handed to the session.
 - **`command`** — for `type: "script"`: the command line, run through the shell.
-- **`cwd`** — for `type: "script"`: where it runs. Absent = this plugin's own folder.
+- **`cwd`** — for `type: "script"`: where it runs. Absent = this plugin's own folder; a relative path is
+  relative to this plugin's folder (`../skill-gateway` = the sibling plugin, wherever OpenCode is
+  installed); `~/…` is the home of whoever runs OpenCode. Write relative paths in a shared config.
 - **`timeoutSeconds`** — for `type: "script"`: killed after this long, default 60. A script slower than
   its interval is never started twice at once; the overlapping run is skipped and logged.
 - **`minIdleHours`** (per schedule, optional) — a pass that would fire before the machine has rested
@@ -109,10 +111,22 @@ as the backstop for a session that never finishes.
 
 Credentials come from the same `service.json` the Jarvis reads; nothing is hard-coded.
 
+## Help
+
+```bash
+node crontab.mts help                       # the manual, with every job read from config.json now
+node crontab.mts status                     # last run of each job + its last sessions.log line
+node crontab.mts help --config <path>       # another config (env: CRONTAB_CONFIG)
+```
+
+Read-only: it parses the config with the plugin's own `parseConfig`, so it lists exactly the jobs the
+timer sees. Needs a Node that strips types (23.6+, or 22.6+ with `--experimental-strip-types`).
+
 ## Test
 
 ```bash
-node test/schedule.selftest.mjs
+node test/schedule.selftest.mts
+node test/help.test.mts
 ```
 
 The rules are pure: interval, titles, idle, placeholders, finished-detection and the log line are

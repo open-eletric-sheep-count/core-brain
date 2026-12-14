@@ -6,11 +6,11 @@
 // alternative offered by others — hiding skills from the list — breaks the dispatches whose brief names
 // a skill. So instead of hiding, this builds a small local index and lets an agent ASK for what fits.
 //
-//   node skill-gateway.mjs build            # index every configured source into the state dir
-//   node skill-gateway.mjs search "pdf"     # the skills that answer a need, best first
-//   node skill-gateway.mjs list             # every indexed skill, name and description
-//   node skill-gateway.mjs show <skill>     # the path and the first lines of that skill
-//   node skill-gateway.mjs where            # which sources it reads, and which exist
+//   node skill-gateway.mts build            # index every configured source into the state dir
+//   node skill-gateway.mts search "pdf"     # the skills that answer a need, best first
+//   node skill-gateway.mts list             # every indexed skill, name and description
+//   node skill-gateway.mts show <skill>     # the path and the first lines of that skill
+//   node skill-gateway.mts where            # which sources it reads, and which exist
 //
 // Local only: it reads the skill folders, writes one JSON file in the OpenCode state dir, and never
 // touches the network. No dependency, no third party.
@@ -32,15 +32,36 @@ const SYNONYMS_FILE = join(STATE_DIR, "skills-synonyms.json");
 const THESAURUS = "/usr/share/mythes/th_en_US_v2.dat";
 const MAX_SYNONYMS = 6;
 
+/** One indexed skill. */
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  path: string;
+}
+
+/** One search hit. */
+export interface Hit {
+  skill: Skill;
+  points: number;
+}
+
+/** One permission rule, as OpenCode stores it. */
+export interface Rule {
+  action: string;
+  resource: string;
+  effect: string;
+}
+
 /** `~/x` and `$HOME/x` become absolute; anything else is taken as it is. */
-function expand(path) {
+function expand(path: string): string {
   return path.replace(/^~(?=$|\/)/, homedir()).replace(/^\$HOME/, homedir());
 }
 
-function config() {
+function config(): string[] {
   try {
     const parsed = JSON.parse(readFileSync(CONFIG_FILE, "utf8"));
-    const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
+    const sources: string[] = Array.isArray(parsed.sources) ? parsed.sources.map(String) : [];
     return sources.map(expand);
   } catch {
     return [join(homedir(), ".config", "opencode", "skills")];
@@ -48,7 +69,7 @@ function config() {
 }
 
 /** The name and description of one SKILL.md, from its front matter when it has one. */
-function describe(folder, id) {
+function describe(folder: string, id: string): Skill | null {
   const manifest = join(folder, "SKILL.md");
   if (!existsSync(manifest)) return null;
   const text = readFileSync(manifest, "utf8");
@@ -66,7 +87,7 @@ function describe(folder, id) {
     if (/^[>|]-?$/.test(description)) {
       const lines = block.split(/\r?\n/);
       const start = lines.findIndex((line) => /^description:\s*[>|]-?\s*$/.test(line));
-      const parts = [];
+      const parts: string[] = [];
       for (let index = start + 1; index < lines.length && /^\s+\S/.test(lines[index]); index += 1) {
         parts.push(lines[index].trim());
       }
@@ -91,14 +112,14 @@ function describe(folder, id) {
  * present in a skill, capped, which turns a huge file into a few thousand useful pairs. Absent
  * thesaurus, the file is written empty and the search simply has less reach.
  */
-function buildSynonyms(skills) {
-  const vocabulary = new Set();
+function buildSynonyms(skills: Skill[]): number {
+  const vocabulary = new Set<string>();
   for (const skill of skills) {
     for (const word of fold(`${skill.id} ${skill.name} ${skill.description}`).split(" ")) {
       if (word.length > 2) vocabulary.add(word);
     }
   }
-  const words = {};
+  const words: Record<string, string[]> = {};
   if (existsSync(THESAURUS)) {
     try {
       const lines = readFileSync(THESAURUS, "latin1").split("\n");
@@ -107,7 +128,7 @@ function buildSynonyms(skills) {
         const parts = line.split("|");
         const head = fold(parts[0]).split(" ")[0];
         if (!head || head.length < 3) continue;
-        const synonymsHere = [];
+        const synonymsHere: string[] = [];
         for (const candidate of parts.slice(1)) {
           const word = fold(candidate).split(" ")[0];
           if (!word || !vocabulary.has(word)) continue;
@@ -125,9 +146,9 @@ function buildSynonyms(skills) {
   return Object.keys(words).length;
 }
 
-function build() {
-  const skills = new Map();
-  const seenIn = {};
+function build(): void {
+  const skills = new Map<string, Skill>();
+  const seenIn: Record<string, string> = {};
   for (const source of config()) {
     if (!existsSync(source)) continue;
     for (const entry of readdirSync(source)) {
@@ -161,9 +182,9 @@ function build() {
   }
 }
 
-function index() {
+function index(): Skill[] {
   if (!existsSync(INDEX_FILE)) {
-    console.error("no index yet — run: node skill-gateway.mjs build");
+    console.error("no index yet — run: node skill-gateway.mts build");
     process.exit(1);
   }
   return JSON.parse(readFileSync(INDEX_FILE, "utf8")).skills ?? [];
@@ -176,7 +197,7 @@ function index() {
  * description, the whole query as a phrase is worth most, and each term also tries its synonyms from
  * the system thesaurus. No model, so an agent can reason about why something came back.
  */
-function score(skill, terms, phrase) {
+function score(skill: Skill, terms: string[], phrase: string): number {
   let total = 0;
   const name = fold(`${skill.id} ${skill.name}`);
   const body = fold(String(skill.description));
@@ -204,7 +225,7 @@ function score(skill, terms, phrase) {
 }
 
 /** Lowercase, accents off, common English endings off: `Resizing` and `resize` become the same word. */
-export function fold(text) {
+export function fold(text: string): string {
   return text
     .toLowerCase()
     .normalize("NFD")
@@ -216,7 +237,7 @@ export function fold(text) {
 }
 
 /** Crude, on purpose: enough to join the forms a description and a question actually use. */
-function stem(word) {
+function stem(word: string): string {
   if (word.length <= 4) return word;
   for (const suffix of ["ings", "ing", "ies", "ied", "es", "ed", "s"]) {
     if (word.endsWith(suffix) && word.length - suffix.length >= 3) {
@@ -227,9 +248,9 @@ function stem(word) {
 }
 
 /** Trigrams of a word, padded, so a one-letter slip still lands close. */
-function trigrams(word) {
+function trigrams(word: string): Set<string> {
   const padded = `  ${word} `;
-  const grams = new Set();
+  const grams = new Set<string>();
   for (let index = 0; index + 3 <= padded.length; index += 1) {
     grams.add(padded.slice(index, index + 3));
   }
@@ -237,7 +258,7 @@ function trigrams(word) {
 }
 
 /** Whether `term` looks like a word of `text`: a whole-word near-miss by trigram overlap. */
-function similar(text, term) {
+function similar(text: string, term: string): boolean {
   if (term.length < 4) return false;
   const wanted = trigrams(term);
   for (const word of text.split(" ")) {
@@ -256,33 +277,69 @@ function similar(text, term) {
  * Optional by design (USER, 2026-12-12): with no thesaurus installed the search still works, only
  * without the extra reach.
  */
-let synonyms = null;
+let synonyms: Record<string, string[]> | null = null;
 
-function synonymsOf(term) {
+function synonymsOf(term: string): string[] {
   if (synonyms === null) {
     try {
       const parsed = JSON.parse(readFileSync(SYNONYMS_FILE, "utf8"));
-      synonyms = parsed.words ?? {};
+      synonyms = (parsed.words ?? {}) as Record<string, string[]>;
     } catch {
       synonyms = {};
     }
   }
-  return synonyms[term] ?? [];
+  return synonyms?.[term] ?? [];
 }
 
-/** The ranked skills for a query — what both the CLI and the tool return. */
-export function findSkills(query, limit = 10) {
+/**
+ * The ranked skills for a query — what both the CLI and the tool return. `visible` drops the skills the
+ * caller may not see BEFORE the limit is applied, so a hidden skill never costs a visible one its place.
+ */
+export function findSkills(
+  query: string | null | undefined,
+  limit = 10,
+  visible: (id: string) => boolean = () => true,
+): Hit[] {
   const phrase = String(query ?? "").toLowerCase().trim();
   const terms = fold(query ?? "").split(/\s+/).filter((term) => term.length > 1);
   if (terms.length === 0) return [];
   return index()
+    .filter((skill) => visible(skill.id))
     .map((skill) => ({ skill, points: score(skill, terms, phrase) }))
     .filter((row) => row.points > 0)
     .sort((a, b) => b.points - a.points)
     .slice(0, limit);
 }
 
-function search(query) {
+/**
+ * Whether a permission pattern matches a value, the way OpenCode matches it
+ * (`packages/core/src/util/wildcard.ts`): `*` is any run of characters, `?` one character, the rest is
+ * literal, and a pattern ending in " *" also matches without that tail.
+ */
+export function wildcardMatch(value: unknown, pattern: unknown): boolean {
+  let escaped = String(pattern)
+    .replaceAll("\\", "/")
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
+  if (escaped.endsWith(" .*")) escaped = escaped.slice(0, -3) + "( .*)?";
+  return new RegExp("^" + escaped + "$", "s").test(String(value).replaceAll("\\", "/"));
+}
+
+/**
+ * The effect the permission rules give to loading one skill — what OpenCode's `skill` tool asks for
+ * (`action: "skill"`, resource = the skill id). The last rule that matches wins, as in OpenCode; with no
+ * matching rule the answer is "ask". `rules` is the agent's ruleset followed by the session's.
+ */
+export function skillEffect(rules: unknown, skillId: string): string {
+  let effect = "ask";
+  for (const rule of (Array.isArray(rules) ? rules : []) as Partial<Rule>[]) {
+    if (rule && typeof rule.effect === "string" && wildcardMatch("skill", rule.action) && wildcardMatch(skillId, rule.resource)) effect = rule.effect;
+  }
+  return effect;
+}
+
+function search(query: string): void {
   const found = findSkills(query, 10);
   if (found.length === 0) {
     console.log(`nothing matches "${query}" — run «list» to see everything`);
@@ -298,13 +355,13 @@ function search(query) {
   }
 }
 
-function list() {
+function list(): void {
   for (const skill of index()) {
     console.log(`${skill.id.padEnd(32)} ${skill.description.slice(0, 110)}`);
   }
 }
 
-function show(id) {
+function show(id: string): void {
   const skill = index().find((item) => item.id === id);
   if (!skill) {
     console.error(`no skill called ${id}`);
@@ -315,7 +372,7 @@ function show(id) {
   console.log(text.slice(0, 4000));
 }
 
-function where() {
+function where(): void {
   for (const source of config()) {
     console.log(`${existsSync(source) ? "read" : "missing"}  ${source}`);
   }
@@ -341,5 +398,5 @@ if (executedDirectly) switch (command) {
     where();
     break;
   default:
-    console.log("usage: skill-gateway.mjs build | search <query> | list | show <skill> | where");
+    console.log("usage: skill-gateway.mts build | search <query> | list | show <skill> | where");
 }

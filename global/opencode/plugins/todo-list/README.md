@@ -52,6 +52,21 @@ numbering (`1)`, `1.1)`) is **generated** from depth + order at display time —
 never stored nor written in content (legacy prefixes are stripped); it
 renumbers automatically on insert/remove.
 
+### Help — `todo_help { topic? }` (house rule, 2026-12-13)
+
+The `todo` description is short (what it does, the one rule whose violation destroys data — no
+`add`; `write` replaces the WHOLE list, `read` first — and "Run todo_help for details."). The detail
+lives in `todo_help`, registered in the same transform: no topic gives the overview (every op on
+one line, plus the topics); the topics are `read`, `write`, `update`, `remove`, `clear`, `ordering`
+(the walk-in-order rules), `structure` (depth and numbering) and `statuses`; an unknown topic gives
+the overview plus `(no topic called "<t>")`. Help never touches the store.
+
+Every refusal explains itself and ends with the topic that documents the rule: ordering refusals
+`— todo_help ordering`, the `add` refusal and an all-rejected `write` `— todo_help write`, a
+corrupt or unreadable store `— todo_help clear`, an unknown op `— todo_help`. The shared law
+library (`lib/todo-laws`) is unchanged: the pointer is added by this plugin, so the Orca copy of
+the law does not name a tool it does not have. Pinned by `tests/help.test.mts`.
+
 ## Ordering rule (v0.3)
 
 An item may be **started, closed or cancelled** only when **every item before
@@ -94,7 +109,7 @@ blockers nearest-first, then the trailer:
 ```
 ERROR: cannot start 4.3: 3.1, 3 are still in progress.
 ERROR: cannot start 4.3: 4.2, 4.1, 4 are not in progress.
-Nothing was changed.
+Nothing was changed. — todo_help ordering
 ```
 
 Nothing is written — the stored list stays byte-identical (`nextId` unchanged).
@@ -126,7 +141,7 @@ closed ancestor that still has an open descendant is named:
 ```
 ERROR: cannot close 1: 1.1.2 is still open.
 ERROR: cannot close 1.1: 1.1.2 is still open.
-Nothing was changed.
+Nothing was changed. — todo_help ordering
 ```
 
 `remove` is validated too: deleting a parent re-parents its children, so a
@@ -136,7 +151,7 @@ line — `ERROR: cannot close 1: 1.1 is still open.` `cannot close` names the
 unchanged: one line per offending item **and reason**, offenders in list order,
 blockers nearest-first, and for one offender the lines follow one fixed order —
 `still in progress.`, then `not in progress.`, then `still open.`, then
-`already closed.` — with the trailer `Nothing was changed.`
+`already closed.` — with the trailer `Nothing was changed. — todo_help ordering`
 
 ### The pending rule (v0.3.5)
 
@@ -238,7 +253,7 @@ from here (`files`: the flat `.ts`/`.tsx` entries + `README.md`).
 ### Tests (dev only)
 
 ```bash
-cd global/opencode/plugins/todo-list && node --test tests/*.test.mjs
+cd global/opencode/plugins/todo-list && node --test "tests/*.test.{mjs,mts}"
 ```
 
 Zero dependencies (`node:test`, `node:assert/strict`, `node:fs`, `node:os`,

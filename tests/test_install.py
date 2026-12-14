@@ -54,6 +54,13 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(next(row for row in actual['agents'] if row['name'] == 'ORACLE')['inject'])
         self.assertEqual((self.memory / 'memories.json').read_bytes(), b'existing memory bytes')
 
+    def test_opencode_installs_the_core_brain_changelog_feed(self):
+        self.run_install('opencode')
+        feed = json.loads((self.target / 'changelogs.d/core-brain.changelog-feed.json').read_text())
+        self.assertEqual(feed['source'], 'core-brain')
+        self.assertEqual(feed['version'], feed['entries'][0]['version'])
+        self.assertFalse((self.target / 'plugins/context-inject/AGENT_CHANGELOG.md').exists())
+
     def test_opencode_adds_the_guard_section_once_and_keeps_the_users_own(self):
         self.memory.mkdir()
         (self.memory / 'config.json').write_text(json.dumps({'agents': []}))

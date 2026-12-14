@@ -55,7 +55,11 @@ export interface Schedule {
   prompt?: string;
   /** For `type: "script"`: the command line to run, through the shell, in `cwd`. */
   command?: string;
-  /** For `type: "script"`: directory the command runs in. Absent = the plugin's own folder. */
+  /**
+   * For `type: "script"`: directory the command runs in. Absent = the plugin's own folder; relative =
+   * relative to that folder (`../skill-gateway` is the sibling plugin, wherever OpenCode is
+   * installed); `~/…` = the home of whoever runs OpenCode. See `resolveCwd`.
+   */
   cwd?: string;
   /** For `type: "script"`: killed after this many seconds. Default 60. */
   timeoutSeconds?: number;
@@ -292,6 +296,22 @@ function validSchedule(value: unknown): value is Schedule {
 }
 
 /** The interval of a schedule in seconds: `everySeconds` wins, legacy minutes are converted. */
+/**
+ * The directory a `script` schedule runs in.
+ *
+ * `spawn` takes `cwd` literally: `~` is expanded by a shell, never by Node, so a `cwd` written as
+ * `~/.config/…` made the job fail to start (found 2026-12-13, on the disabled `skills-index` job). A
+ * relative `cwd` is resolved against the plugin's own folder, so a shared config never needs to name
+ * anyone's home.
+ */
+export function resolveCwd(cwd: string | undefined, pluginDir: string, home: string): string {
+  if (cwd === undefined || cwd.trim() === "") return pluginDir;
+  const value = cwd.trim();
+  if (value === "~") return home;
+  if (value.startsWith("~/")) return path.join(home, value.slice(2));
+  return path.resolve(pluginDir, value);
+}
+
 export function intervalSeconds(schedule: Schedule): number {
   if (typeof schedule.everySeconds === "number" && Number.isFinite(schedule.everySeconds) && schedule.everySeconds > 0) {
     return schedule.everySeconds;
@@ -586,7 +606,7 @@ async function runScript(schedule: Schedule, state: Record<string, string>): Pro
   try {
     const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => {
       const child = spawn(schedule.command as string, {
-        cwd: schedule.cwd ?? PLUGIN_DIR,
+        cwd: resolveCwd(schedule.cwd, PLUGIN_DIR, os.homedir()),
         shell: true,
         env: process.env,
         stdio: "ignore",
