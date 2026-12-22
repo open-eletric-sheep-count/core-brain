@@ -125,6 +125,64 @@ export function writeList(sessionID: string, list: TodoList): void {
   fs.renameSync(tmpPath, filePath);
 }
 
+/**
+ * One op at a time per list (2026-12-16): a list may be shared by two clients — an OpenCode session
+ * and, through the Jarvis, a Claude Code one — so an op's read-modify-write runs under a lock, or
+ * the second write would silently erase the first (and both would share the same `.tmp`).
+ *
+ * The lock is a directory (`mkdir` is atomic). A lock older than LOCK_STALE_MS was left by a process
+ * that died and is taken over; after LOCK_WAIT_MS the op gives up and throws, and the caller reports
+ * that nothing was changed.
+ */
+const LOCK_WAIT_MS = 5_000;
+const LOCK_STALE_MS = 10_000;
+const LOCK_POLL_MS = 25;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function withListLock<T>(sessionID: string, work: () => T): T {
+  const lockPath = `${filePathFor(sessionID)}.lock`;
+  try {
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  } catch {
+    // The folder itself is unusable: no lock can exist, so run the op, which reports the real
+    // problem with its own refusal (fail open — the lock must never hide what is wrong).
+    return work();
+  }
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.mkdirSync(lockPath);
+      break;
+    } catch (e) {
+      if ((e as { code?: string })?.code !== "EEXIST") return work(); // same: fail open
+      try {
+        if (Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS) {
+          fs.rmdirSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue; // released between the two calls: try again at once
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`the list is busy (another client is changing it; lock ${lockPath})`);
+      }
+      sleepSync(LOCK_POLL_MS);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    try {
+      fs.rmdirSync(lockPath);
+    } catch {
+      // already gone: a stale-lock takeover by another process
+    }
+  }
+}
+
 /** Complete removal (spec op `clear`). Returns true when a file was removed. */
 export function clearList(sessionID: string): boolean {
   try {

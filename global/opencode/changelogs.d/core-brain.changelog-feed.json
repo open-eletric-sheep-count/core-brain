@@ -1,8 +1,17 @@
 {
   "source": "core-brain",
   "title": "core-brain",
-  "version": "2026-12-14.1",
+  "version": "2026-12-16.1",
   "entries": [
+    {
+      "version": "2026-12-16.1",
+      "date": "2026-12-16",
+      "title": "Your todo list may be shared with another client",
+      "changes": [
+        "Another session (for example a Claude Code one, through the Jarvis) may read and change your todo list. Run `todo { op: \"read\" }` before a `write`, since items may have changed since you last looked.",
+        "If two clients change the list at the same moment, one waits for the other; a list busy for more than 5 s refuses with \"the list is busy\" and nothing changed. Read it and retry."
+      ]
+    },
     {
       "version": "2026-12-14.1",
       "date": "2026-12-14",

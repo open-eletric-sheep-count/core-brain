@@ -10,6 +10,8 @@
 # Layer 2 (engine.selftest.mjs): drives createEngine() directly on its OWN
 #   disposable seeded root, asserting the forget soft-retire, the feedback
 #   ranking, the five core_doctor detections and the core_admin matrix.
+# HTTP (http.selftest.mts): the always-on server, on a copy of the plugins in its own
+#   disposable home — skill tools, named-agent skills hidden, index rebuild, refusals.
 #
 # Removes the temp root on exit (AGENTS.md rule 21 / spec §15.3).
 # Exits 0 only when every assertion in BOTH layers passes.
@@ -32,4 +34,5 @@ status=0
 echo "core-brain Layer-A self-tests: transport + engine"
 node "$DIR/test/transport.selftest.mts" || status=1
 node "$DIR/test/engine.selftest.mjs" || status=1
+node "$DIR/test/http.selftest.mts" || status=1
 exit "$status"

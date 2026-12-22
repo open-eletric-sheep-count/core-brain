@@ -46,6 +46,14 @@ session that is **active** (activity within the last 10 minutes), and the plugin
 - An idle session is not woken: a reminder nobody is there to read is noise.
 - It rides `session.synthetic`, the channel the host actually delivers into the session.
 
+## Claude Code: the same diary and the same reminder
+
+`rules.mts` holds what is decided (diary, clock, text); `index.ts` is only the OpenCode side. Claude Code
+calls the core-brain server after each tool (`http://127.0.0.1:7130/hook/claude`, registered by
+`global/claude/install-global.sh`): a loaded skill enters the same diary, under the Claude session's id,
+and the answer carries the reminder when it is due. There is no timer there: a session that uses a tool
+is active by definition. A subagent's skills are recorded, but it is not reminded.
+
 ## Installed by
 
 `core-brain`'s installer copies `global/opencode/` (this folder included) into the mirror, so the

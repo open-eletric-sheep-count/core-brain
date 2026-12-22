@@ -10,6 +10,7 @@
 // `OpenCode/opencode/packages/plugin/src/promise/tool.ts` but had not been exercised in this house
 // before this file; the first session that calls `skills_search` proves it.
 
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { findSkills, skillEffect } from "./skill-gateway.mts";
 
 const VERSION = "1.1.0";
@@ -100,6 +101,42 @@ interface ToolContextLike {
   };
   agent?: { get?: (input: { agentID: string }) => Promise<unknown> };
   session?: { get?: (input: { sessionID: string }) => Promise<unknown> };
+  skill?: {
+    transform: (editor: (skills: {
+      list: () => readonly { id: string }[];
+      add: (skill: unknown) => void;
+      update: (id: string, update: (skill: { description?: string }) => void) => void;
+      remove: (id: string) => void;
+    }) => void) => Promise<unknown>;
+    reload?: () => Promise<void>;
+  };
+
+}
+
+
+/**
+ * The skills the plugin offers to the model, read from the index the scheduler keeps current.
+ *
+ * The point (USER, 2026-12-14): one place configures the list. The native discovery reads the `skills`
+ * paths in `opencode.json`; this transform puts the SAME skills in front of the model from the index,
+ * so the plugin can add, update or filter without a second list to keep in step. Every entry carries
+ * the SKILL.md body, so the `skill` tool loads it without reading the file again.
+ */
+function offeredSkills(): { id: string; name: string; description: string; path: string; content: string }[] {
+  try {
+    const indexFile = `${process.env.HOME ?? ""}/.local/state/opencode/skills-index.json`;
+    const parsed = JSON.parse(readFileSync(indexFile, "utf8"));
+    const rows = (parsed.skills ?? []) as { id: string; name: string; description: string; path: string }[];
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name || row.id,
+      description: row.description ?? "",
+      path: row.path,
+      content: existsSync(row.path) ? readFileSync(row.path, "utf8") : "",
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /** What a tool call tells about its caller. */
@@ -147,7 +184,61 @@ export default {
   id: "opencode-skill-gateway",
 
   async setup(ctx: ToolContextLike): Promise<() => void> {
+    // The list itself, supplied by the plugin from its own index (one place instead of two).
+    if (ctx.skill?.transform !== undefined) {
+      // The index is read INSIDE the transform, not once at setup: a reload re-runs this closure, and a
+      // list captured at startup would be put back unchanged (measured 2026-12-16: a new skill never
+      // reached the model list after the index was rebuilt). Added ids are remembered so a skill removed
+      // from its folder also leaves the list.
+      const added = new Set<string>();
+      await ctx.skill.transform((editor) => {
+        const skills = offeredSkills();
+        const known = new Set(editor.list().map((row) => String(row.id)));
+        const wanted = new Set(skills.map((skill) => skill.id));
+        for (const id of [...added]) {
+          if (!wanted.has(id)) {
+            editor.remove(id);
+            added.delete(id);
+          }
+        }
+        for (const skill of skills) {
+          if (known.has(skill.id)) {
+            editor.update(skill.id, (row) => {
+              row.description = skill.description;
+            });
+          } else {
+            editor.add(skill);
+            added.add(skill.id);
+          }
+        }
+      });
+    }
+
     if (ctx.tool?.transform === undefined) return () => {};
+
+    // The index is rebuilt every 30 seconds by the crontab; a skill added to a folder must reach the
+    // model list without restarting OpenCode (USER, 2026-12-14: «uma skill nova nunca entra na lista»).
+    // A small timer compares the index file's stamp and reloads the skill domain when it moved.
+    let lastStamp = "";
+    try {
+      const file = `${process.env.HOME ?? ""}/.local/state/opencode/skills-index.json`;
+      lastStamp = existsSync(file) ? String(statSync(file).mtimeMs) : "";
+    } catch {
+      lastStamp = "";
+    }
+    const watcher = setInterval(async () => {
+      try {
+        const file = `${process.env.HOME ?? ""}/.local/state/opencode/skills-index.json`;
+        if (!existsSync(file)) return;
+        const stamp = String(statSync(file).mtimeMs);
+        if (stamp === lastStamp) return;
+        lastStamp = stamp;
+        if (ctx.skill?.reload !== undefined) await ctx.skill.reload();
+      } catch {
+        // a reload that fails is retried at the next tick
+      }
+    }, 30_000);
+    if (typeof watcher.unref === "function") watcher.unref();
 
     await ctx.tool.transform((tools) => {
       tools.add({

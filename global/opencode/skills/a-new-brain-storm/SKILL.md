@@ -22,11 +22,11 @@ ORACLE agent.
 
 | Agent | File | Role in the flow |
 |-------|------|------------------|
-| ORACLE | `global/opencode/agent/ORACLE.md` | PO, scope-guardian, only channel to the USER |
-| `BRAIN_STORM_PERSONA_BAD_GUY` | `global/opencode/agent/BRAIN_STORM_PERSONA_BAD_GUY.md` | Contrarian red-teamer |
-| `BRAIN_STORM_PERSONA_MARKETER` | `global/opencode/agent/BRAIN_STORM_PERSONA_MARKETER.md` | Visionary marketer |
-| `BRAIN_STORM_PERSONA_MINIMALIST` | `global/opencode/agent/BRAIN_STORM_PERSONA_MINIMALIST.md` | UX minimalist |
-| `BRAIN_STORM_PERSONA_NAME_MAKER` | `global/opencode/agent/BRAIN_STORM_PERSONA_NAME_MAKER.md` | Wordsmith / naming |
+| ORACLE | `global/agents/ORACLE.md` | PO, scope-guardian, only channel to the USER |
+| `BRAIN_STORM_PERSONA_BAD_GUY` | `global/agents/BRAIN_STORM_PERSONA_BAD_GUY.md` | Contrarian red-teamer |
+| `BRAIN_STORM_PERSONA_MARKETER` | `global/agents/BRAIN_STORM_PERSONA_MARKETER.md` | Visionary marketer |
+| `BRAIN_STORM_PERSONA_MINIMALIST` | `global/agents/BRAIN_STORM_PERSONA_MINIMALIST.md` | UX minimalist |
+| `BRAIN_STORM_PERSONA_NAME_MAKER` | `global/agents/BRAIN_STORM_PERSONA_NAME_MAKER.md` | Wordsmith / naming |
 
 Personas are subagents (`mode: subagent`): they are never primary agents and never contact
 the USER.

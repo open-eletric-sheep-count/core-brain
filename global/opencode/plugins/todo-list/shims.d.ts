@@ -17,6 +17,8 @@ declare module "node:fs" {
   export function existsSync(path: string): boolean;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function appendFileSync(path: string, data: string): void;
+  export function statSync(path: string): { mtimeMs: number };
+  export function rmdirSync(path: string): void;
 }
 
 declare module "node:os" {

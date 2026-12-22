@@ -1,0 +1,24 @@
+{
+  "host": "Claude Code",
+  "home": "~/.claude",
+  "agents": "agents",
+  "helpers": "helpers",
+  "skip": [
+    "*_EXTENDED.md",
+    "CB_*.md"
+  ],
+  "skip_reason": "*_EXTENDED exist to change the model, which Claude Code chooses per call; CB_* test the OpenCode memory plugin.",
+  "values": {
+    "session_id": "CLAUDE_CODE_SESSION_ID",
+    "session_history": "the Claude Code transcripts (`~/.claude/projects/`)",
+    "question_guard": "a subagent cannot use it, and is forbidden to by its own prompt",
+    "free_text": "the automatic free-text answer",
+    "skill_fallback": "find it with `skills_search` and load it with `skills_load` (core-brain MCP server); to CHANGE a skill, edit its source in the repository and have the USER run the installer"
+  },
+  "tools": {
+    "question": "AskUserQuestion",
+    "task": "Agent",
+    "read": "Read",
+    "skill": "skills_load"
+  }
+}

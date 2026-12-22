@@ -8,6 +8,16 @@ It exists on its own so the mechanism can be tested without memory, dreams or an
 attached (USER, 2026-11-18), and — since 2026-12-12 — so **no other plugin carries its own timer**: a
 plugin that needs something done on a rhythm declares a schedule here. One timer, many users.
 
+## Who keeps the clock
+
+The **core-brain service** (`core-brain-mcp`, always on) whenever it runs, so the clock ticks with every CLI
+closed. On each tick it stamps `~/.local/state/opencode/crontab/clock.json`; while that stamp is less than
+two minutes old, the timer inside OpenCode does nothing. Without the service, or if it stops, OpenCode keeps
+the clock as before. One of them at a time, never both.
+
+A `prompt` still opens an **OpenCode** session, so OpenCode must be running for it. When it is not, the
+attempt is recorded and tried again on the next interval.
+
 ## Config
 
 `config.json` next to this file:
@@ -47,6 +57,10 @@ plugin that needs something done on a rhythm declares a schedule here. One timer
 - **`minIdleHours`** (per schedule, optional) — a pass that would fire before the machine has rested
   this long creates **no session**: it records the attempt and logs `skipped`, so it is re-evaluated
   on the next interval, never on every tick. Absent or 0 = no gate.
+- **`onlyIf`** (per schedule, optional) — for `type: "prompt"`: a command run (in `cwd`) right before the
+  session would be created. **Exit code 1 means "not now"**: no session, and what it printed goes to the log.
+  Any other result lets the prompt go, a broken command included. The dream uses
+  `node ../core-brain/mcp/dream-ready.mts ORACLE`, which says no when dreams are off or today's are done.
 - **`agent`** (per schedule, optional) — the agent the session is created with. **Set it whenever the
   prompt's tooling resolves the caller by the session record**: a session created through the API
   without this field carries no `agent`, and the call is refused (measured 2026-11-27: the dream was
@@ -103,7 +117,8 @@ as the backstop for a session that never finishes.
 ## How a run works
 
 1. the timer asks which schedules are due;
-2. it lists the sessions to measure idle (the scheduler's own are filtered out);
+2. it lists the sessions to measure idle (the scheduler's own are filtered out); the last use of Claude
+   Code on this machine counts too (the newest file in `~/.claude/projects`);
 3. `POST /api/session` (standardised title), then `POST /api/session/<id>/prompt` with the filled text;
 4. on success the instant is written to the state file;
 5. one run per schedule at a time — a slow session never doubles the next one;
@@ -127,6 +142,7 @@ timer sees. Needs a Node that strips types (23.6+, or 22.6+ with `--experimental
 ```bash
 node test/schedule.selftest.mts
 node test/help.test.mts
+node test/clock.test.mts       # 40 s: the service and OpenCode's timer, over a stand-in OpenCode
 ```
 
 The rules are pure: interval, titles, idle, placeholders, finished-detection and the log line are

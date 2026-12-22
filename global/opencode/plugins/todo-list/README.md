@@ -24,6 +24,21 @@ One list per session, in our own JSON store — OpenCode's DB is never touched:
 Writes are atomic (tmp file + rename). An empty/absent list means "no list":
 the panel hides and nothing is injected.
 
+## Sharing a list with another client
+
+The rules live in `ops.ts` (`runTodo`); `index.ts` is only the OpenCode side. The same ops run from
+the command line, with the same answers:
+
+```
+node todo.mts <session id> '{"op":"read"}'   # one op on that session's list
+node todo.mts help [topic]                    # the todo_help text
+```
+
+The Jarvis uses it to let a Claude Code session share an OpenCode session's list (its `todo_lists`,
+`todo` and `todo_help` MCP tools). A list can then have two writers, so every op holds the list's
+lock (`<sessionID>.json.lock`, a directory): the second op waits, a lock older than 10 s is taken
+over, and after 5 s the op refuses with nothing changed.
+
 ## Tool contract (`todo`)
 
 Single tool, `op` field (ids are stable integers, never reused):

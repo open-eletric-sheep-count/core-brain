@@ -18,7 +18,7 @@
     ".": "./index.ts",
     "./tui": "./tui.tsx"
   },
-  "files": ["index.ts", "order.ts", "store.ts", "types.ts", "format.ts", "tui.tsx", "README.md"],
+  "files": ["index.ts", "ops.ts", "todo.mts", "order.ts", "store.ts", "types.ts", "format.ts", "tui.tsx", "README.md"],
   "scripts": {
     "test": "node --test \"tests/*.test.{mjs,mts}\"",
     "prepublishOnly": "node --input-type=module -e \"await import('./index.ts')\""

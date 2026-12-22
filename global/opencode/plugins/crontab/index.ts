@@ -29,7 +29,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 /** The plugin's own folder: the default place a `script` schedule runs in. */
 const PLUGIN_DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -79,6 +79,11 @@ export interface Schedule {
    * every tick — and no session is created for a pass that would only say "too early".
    */
   minIdleHours?: number;
+  /**
+   * A command asked right before a prompt is sent: exit code 1 means "not now", and no session is
+   * created. Any other answer, a broken command included, lets the prompt go. Runs in `cwd`.
+   */
+  onlyIf?: string;
 }
 
 export interface CrontabConfig {
@@ -112,6 +117,10 @@ const FINISHED_GRACE_MS = 30 * 60_000;
 const SERVICE_FILE = process.env.OPENCODE_SERVICE_FILE
   ?? path.join(os.homedir(), ".local", "state", "opencode", "service.json");
 const LOG = "[crontab]";
+/** Stamped on every tick by the core-brain service while it keeps the clock. */
+const CLOCK_FILE = path.join(STATE_DIR, "clock.json");
+/** How long after its last stamp the service is taken for gone, and OpenCode keeps the clock again. */
+const CLOCK_STALE_MS = 120_000;
 const TIMER_KEY = Symbol.for("opencode.crontab.timer");
 /** Titles this scheduler produced — every prefix it has ever written. */
 const DEFAULT_PREFIXES = ["session-", "crontab:"];
@@ -153,6 +162,33 @@ export function idleHours(
   }
   if (latest === 0) return 0;
   return Math.max(0, (now - latest) / 3_600_000);
+}
+
+/**
+ * The last time a Claude Code session was written to (ms), 0 when there is none. The USER may work
+ * there for hours without touching OpenCode, and that is not rest.
+ */
+export function claudeActivity(configDir: string): number {
+  let latest = 0;
+  const projects = path.join(configDir, "projects");
+  try {
+    for (const project of fs.readdirSync(projects)) {
+      const folder = path.join(projects, project);
+      if (!fs.statSync(folder).isDirectory()) continue;
+      for (const file of fs.readdirSync(folder)) {
+        if (file.endsWith(".jsonl")) latest = Math.max(latest, fs.statSync(path.join(folder, file)).mtimeMs);
+      }
+    }
+  } catch {
+    // no Claude Code on this machine, or a file that went away while it was read
+  }
+  return latest;
+}
+
+/** Whether the service stamped the clock a moment ago: then OpenCode's own timer does nothing. */
+export function serviceKeepsClock(stamp: unknown, now: number): boolean {
+  const at = Number((stamp as { at?: number } | null)?.at ?? 0);
+  return now - at < CLOCK_STALE_MS;
 }
 
 /**
@@ -345,6 +381,7 @@ export function parseConfig(raw: unknown): CrontabConfig {
           minIdleHours: typeof row.minIdleHours === "number" && Number.isFinite(row.minIdleHours) && row.minIdleHours > 0
             ? row.minIdleHours
             : undefined,
+          onlyIf: typeof row.onlyIf === "string" && row.onlyIf.trim() !== "" ? row.onlyIf.trim() : undefined,
         });
       } else {
         console.warn(`${LOG} ignoring an invalid schedule row`);
@@ -404,8 +441,14 @@ function serviceCredentials(): { url: string; auth: string } | null {
   return { url: service.url, auth: `Basic ${token}` };
 }
 
-async function listSessions(url: string, auth: string): Promise<Array<{ id?: string; title?: string; time?: { updated?: number } }>> {
-  const response = await fetch(`${url}/api/session?limit=2000`, { headers: { Authorization: auth } });
+/** The session list, or null when OpenCode is not running (its address stays in the file). */
+async function listSessions(url: string, auth: string): Promise<Array<{ id?: string; title?: string; time?: { updated?: number } }> | null> {
+  let response: Response;
+  try {
+    response = await fetch(`${url}/api/session?limit=2000`, { headers: { Authorization: auth } });
+  } catch {
+    return null;
+  }
   if (!response.ok) return [];
   const payload = (await response.json()) as { data?: unknown } | unknown[];
   const rows = Array.isArray(payload) ? payload : (payload as { data?: unknown }).data;
@@ -517,6 +560,7 @@ export async function reapFinished(config: CrontabConfig, now: number): Promise<
   if (!credentials) return 0;
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
   const sessions = await listSessions(credentials.url, credentials.auth);
+  if (sessions === null) return 0;
   const finished = finishedSessions(sessions, prefixes, now, FINISHED_GRACE_MS);
   let removed = 0;
   for (const session of finished) {
@@ -537,27 +581,33 @@ async function fire(schedule: Schedule, config: CrontabConfig, state: Record<str
   if (schedule.type === "script") {
     return runScript(schedule, state);
   }
-  const credentials = serviceCredentials();
-  if (!credentials) {
-    console.warn(`${LOG} ${schedule.id}: no service credentials — nothing sent`);
-    return false;
-  }
   const now = Date.now();
+  /** The attempt counts: it is tried again on the next interval, not on every tick. */
+  const skip = (reason: string): false => {
+    state[schedule.id] = new Date(now).toISOString();
+    writeJson(STATE_FILE, state);
+    console.log(`${LOG} ${schedule.id}: skipped — ${reason}, no session created`);
+    return false;
+  };
+  const credentials = serviceCredentials();
+  if (!credentials) return skip("OpenCode has no service address");
   const date = new Date(now);
   const timestamp = formatTimestamp(date);
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
   const sessions = await listSessions(credentials.url, credentials.auth);
-  const idle = idleHours(sessions, now, prefixes);
+  if (sessions === null) return skip("OpenCode is not running");
+  const claude = claudeActivity(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude"));
+  const idle = Math.max(0, Math.min(idleHours(sessions, now, prefixes), (now - claude) / 3_600_000));
 
   // A gated pass creates NO session: the agent would only answer "too early", and that session would
   // sit in the USER's list for nothing. The attempt is still recorded, so the gate is re-evaluated on
   // the next interval instead of on every tick.
   const minimum = schedule.minIdleHours ?? 0;
-  if (minimum > 0 && idle < minimum) {
-    state[schedule.id] = new Date(now).toISOString();
-    writeJson(STATE_FILE, state);
-    console.log(`${LOG} ${schedule.id}: skipped — idle ${idle.toFixed(1)} h < ${minimum} h, no session created`);
-    return false;
+  if (minimum > 0 && idle < minimum) return skip(`idle ${idle.toFixed(1)} h < ${minimum} h`);
+  if (schedule.onlyIf !== undefined) {
+    const cwd = resolveCwd(schedule.cwd, PLUGIN_DIR, os.homedir());
+    const asked = spawnSync(schedule.onlyIf, { cwd, shell: true, timeout: 10_000, encoding: "utf8" });
+    if (asked.status === 1) return skip(asked.stdout.trim() || "onlyIf said no");
   }
 
   const text = fillPrompt(schedule.prompt, { idleHours: idle, timestamp });
@@ -662,6 +712,7 @@ export async function sweep(config: CrontabConfig, now: number): Promise<number>
   if (!credentials) return 0;
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
   const sessions = await listSessions(credentials.url, credentials.auth);
+  if (sessions === null) return 0;
   const stale = staleSessions(sessions, prefixes, days, now);
   let removed = 0;
   for (const sessionID of stale) {
@@ -687,6 +738,65 @@ export async function dispatch(
   return fired;
 }
 
+/**
+ * Starts the clock. The core-brain service keeps it whenever it runs, so it ticks with every CLI
+ * closed; OpenCode's own timer stays quiet meanwhile and takes over when the service is not there.
+ */
+export function startClock(keeper: "service" | "opencode"): ReturnType<typeof setInterval> {
+  const configPath = path.join(PLUGIN_DIR, CONFIG_FILE);
+  const initial = parseConfig(readJson(configPath));
+  const inFlight = new Set<string>();
+
+  if (!initial.enabled) {
+    console.log(`${LOG} disabled (config.json: "enabled": false)`);
+  } else {
+    console.log(`${LOG} on — ${(initial.schedules ?? []).length} schedule(s), tick ${initial.tickSeconds}s`);
+  }
+
+  const stamp = (): void => writeJson(CLOCK_FILE, { at: Date.now(), pid: process.pid });
+  // Stamped before the first tick, so that OpenCode's timer is already quiet when it comes.
+  if (keeper === "service") stamp();
+
+  // The config is re-read on every tick: enabling a schedule in the file must work without a
+  // host reload (USER, 2026-11-18 — the first version only woke up on restart).
+  let lastSweep = 0;
+  let lastReap = 0;
+  const tick = (): void => {
+    if (keeper === "service") stamp();
+    else if (serviceKeepsClock(readJson(CLOCK_FILE), Date.now())) return;
+    const config = parseConfig(readJson(configPath));
+    // Reaping runs even when the scheduler is off: the sessions it created are its leftovers, and
+    // the log line is the only record left once they are gone.
+    if (Date.now() - lastReap >= 60_000) {
+      lastReap = Date.now();
+      void reapFinished(config, Date.now()).catch((error) => console.warn(`${LOG} reap: ${String(error)}`));
+    }
+    if (!config.enabled) return;
+    const state = (readJson(STATE_FILE) as Record<string, string> | null) ?? {};
+    for (const schedule of dueSchedules(config, state, Date.now())) {
+      if (inFlight.has(schedule.id)) continue;
+      inFlight.add(schedule.id);
+      void fire(schedule, config, state)
+        .catch((error) => console.warn(`${LOG} ${schedule.id}: ${String(error)}`))
+        .finally(() => inFlight.delete(schedule.id));
+    }
+    // Retention runs at most once an hour: a list call every tick would be noise for nothing.
+    if ((config.sessionRetentionDays ?? 0) > 0 && Date.now() - lastSweep >= 3_600_000) {
+      lastSweep = Date.now();
+      void sweep(config, Date.now()).catch((error) => console.warn(`${LOG} sweep: ${String(error)}`));
+    }
+  };
+  const timer = setInterval(() => {
+    try {
+      tick();
+    } catch (error) {
+      console.warn(`${LOG} tick: ${String(error)}`);
+    }
+  }, (initial.tickSeconds ?? 30) * 1000);
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
+}
+
 export default {
   id: "crontab",
   async setup(_ctx: unknown): Promise<void> {
@@ -694,49 +804,7 @@ export default {
     // configuration (and the previous code) keeps firing — measured 2026-11-18 at 17:40, when the
     // sessions still carried the v1 title after v2 had been installed.
     const previous = (globalThis as Record<symbol, unknown>)[TIMER_KEY];
-    if (previous) {
-      clearInterval(previous as ReturnType<typeof setInterval>);
-      delete (globalThis as Record<symbol, unknown>)[TIMER_KEY];
-    }
-
-    const configPath = path.join(path.dirname(new URL(import.meta.url).pathname), CONFIG_FILE);
-    const initial = parseConfig(readJson(configPath));
-    const inFlight = new Set<string>();
-
-    if (!initial.enabled) {
-      console.log(`${LOG} disabled (config.json: "enabled": false)`);
-    } else {
-      console.log(`${LOG} on — ${(initial.schedules ?? []).length} schedule(s), tick ${initial.tickSeconds}s`);
-    }
-
-    // The config is re-read on every tick: enabling a schedule in the file must work without a
-    // host reload (USER, 2026-11-18 — the first version only woke up on restart).
-    let lastSweep = 0;
-    let lastReap = 0;
-    const timer = setInterval(() => {
-      const config = parseConfig(readJson(configPath));
-      // Reaping runs even when the scheduler is off: the sessions it created are its leftovers, and
-      // the log line is the only record left once they are gone.
-      if (Date.now() - lastReap >= 60_000) {
-        lastReap = Date.now();
-        void reapFinished(config, Date.now()).catch((error) => console.warn(`${LOG} reap: ${String(error)}`));
-      }
-      if (!config.enabled) return;
-      const state = (readJson(STATE_FILE) as Record<string, string> | null) ?? {};
-      for (const schedule of dueSchedules(config, state, Date.now())) {
-        if (inFlight.has(schedule.id)) continue;
-        inFlight.add(schedule.id);
-        void fire(schedule, config, state)
-          .catch((error) => console.warn(`${LOG} ${schedule.id}: ${String(error)}`))
-          .finally(() => inFlight.delete(schedule.id));
-      }
-      // Retention runs at most once an hour: a list call every tick would be noise for nothing.
-      if ((config.sessionRetentionDays ?? 0) > 0 && Date.now() - lastSweep >= 3_600_000) {
-        lastSweep = Date.now();
-        void sweep(config, Date.now()).catch((error) => console.warn(`${LOG} sweep: ${String(error)}`));
-      }
-    }, (initial.tickSeconds ?? 30) * 1000);
-    (timer as { unref?: () => void }).unref?.();
-    (globalThis as Record<symbol, unknown>)[TIMER_KEY] = timer;
+    if (previous) clearInterval(previous as ReturnType<typeof setInterval>);
+    (globalThis as Record<symbol, unknown>)[TIMER_KEY] = startClock("opencode");
   },
 };

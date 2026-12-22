@@ -1,0 +1,10 @@
+{
+  "injections": {
+    "agents": {
+      "ALL": {
+        "session.created": [],
+        "session.compacted": []
+      }
+    }
+  }
+}

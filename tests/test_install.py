@@ -11,6 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / 'scripts/install_global.py'
+sys.path.insert(0, str(ROOT / 'scripts'))
+from host_files import host_files, render  # noqa: E402
 
 
 class InstallTests(unittest.TestCase):
@@ -197,8 +199,32 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(sources, source_folder)
             for source in sources:
                 self.assertEqual((self.target / destination_folder / source.name).read_bytes(), source.read_bytes())
-        for source in (ROOT / 'global/opencode/agents').glob('*.md'):
+        for source in (ROOT / 'global/agents').glob('*.md'):
             self.assertTrue((self.target / 'roles' / source.name).is_file(), source.name)
+
+    def test_one_neutral_copy_becomes_the_files_of_each_cli(self):
+        opencode, claude = host_files('opencode'), host_files('claude')
+        neutral = {f'{kind}/{path.name}' for kind in ('agents', 'helpers') for path in (ROOT / 'global' / kind).glob('*.md')}
+        self.assertEqual(set(opencode), neutral)
+        self.assertTrue(set(claude) < neutral)
+        self.assertNotIn('agents/DEVELOPER_EXTENDED.md', claude)
+        for host, files in (('opencode', opencode), ('claude', claude)):
+            for name, data in files.items():
+                text = data.decode()
+                self.assertNotRegex(text, r'\{\{|<!-- (only|end)|/home/', f'{host} {name}')
+                if host == 'claude':
+                    self.assertNotIn('opencode', text.lower(), name)
+        oracle = claude['agents/ORACLE.md'].decode()
+        self.assertTrue(oracle.startswith('---\nname: ORACLE\ndescription: "'))
+        self.assertIn('`AskUserQuestion`', oracle)
+        self.assertNotIn('`AskUserQuestion`', opencode['agents/ORACLE.md'].decode())
+        with self.assertRaises(ValueError):
+            render('{{nonsense}}', 'claude', 'x.md')
+
+    def test_opencode_suite_installs_the_generated_agents(self):
+        self.run_install('opencode')
+        for name, data in host_files('opencode').items():
+            self.assertEqual((self.target / name).read_bytes(), data, name)
 
     def test_fresh_codex_suite_injects_its_installed_oracle(self):
         self.run_install()

@@ -1,5 +1,11 @@
 # skill-usage — changelog
 
+## 1.2.0 — 2026-12-19
+
+**Claude Code too:** the diary and the reminder moved to `rules.mts`, used by the OpenCode plugin and by
+the core-brain MCP server, which Claude Code calls after each tool. The reminder is now just
+`Skills are searchable — call skills_search before loading one`.
+
 ## 1.1.0 — 2026-12-12
 
 **Behaviour added:** a reminder that skills are searchable.

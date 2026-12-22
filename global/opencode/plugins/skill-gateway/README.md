@@ -143,3 +143,14 @@ A skill passes two gates before the search shows it or `skills_load` answers for
 
 Per-skill agent lists are **in the plugin's `config.json`** today (`skills.<id>.agents`). When the
 framework grows its single configuration file, that block moves there; the shape does not change.
+
+## Other CLIs: the same skills over MCP
+
+`tools.mts` holds the three tools as plain functions, and the core-brain MCP server
+(`../core-brain/mcp/http.mts`, `http://127.0.0.1:7130/mcp`) offers them to any client that speaks MCP.
+Claude Code gets it from `global/claude/install-global.sh`, which also installs the server as a service.
+
+- **Same index, same config.** The server rebuilds the index when a search finds it older than
+  `intervalSeconds`, so it stays current with OpenCode closed.
+- **`skills_load` returns the whole skill** there, because those clients cannot load it by name.
+- **A skill with an `agents` list is hidden**, because a generic client does not say who is calling.

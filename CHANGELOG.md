@@ -5,6 +5,49 @@ Newest on top.
 
 ## [Unreleased]
 
+- **File injection for Claude Code (2026-12-19).** `global/claude/hooks/context-inject.mts` does there what the
+  `context-inject` plugin does in OpenCode: the files listed in `~/.claude/context-inject.json` (`ALL` or an
+  agent's name) reach each new session and subagent, and come again after a compaction. The list ships empty
+  and is never overwritten. Claude Code cuts long hook texts, so above 9,500 characters the agent is told
+  which files to read. **Proof:** `node --test global/claude/hooks/*.test.mts` 5/5; live, a session and a
+  subagent quoted the injected rule.
+
+- **The clock of the `crontab` runs in the core-brain service, and work in Claude Code is not rest
+  (2026-12-19).** `core-brain-mcp` starts the plugin's `startClock`, so it ticks with every CLI closed;
+  OpenCode's own timer stays quiet while the service stamps `clock.json` and takes over when it stops. Idle is
+  now the shorter of the two: OpenCode's sessions and Claude Code's. New per-schedule `onlyIf`, a command that
+  can say "not now" before a session is created; the dream uses `mcp/dream-ready.mts`, so no session is opened
+  when dreams are off or today's are done. With OpenCode closed, a prompt is tried again on the next interval.
+  Dreams still run in OpenCode. **Proof:** `node crontab/test/clock.test.mts` 5/5, `schedule.selftest.mts`
+  and `help.test.mts` pass, `mcp/test/http.selftest.mts` 24/24.
+
+- **One copy of the agents and helpers for every CLI, and Claude Code gets them (2026-12-19).** They moved
+  from `global/opencode/{agents,helpers}` to `global/{agents,helpers}`, with marks where a CLI names things
+  its own way; `global/hosts/<cli>.json` answers the marks and `scripts/host_files.py` writes the files. The
+  OpenCode installer uses it, and `global/claude/install-global.sh` installs 9 agents and 7 helpers in
+  `~/.claude`. The `_EXTENDED` twins now point at the installed definition. Codex keeps its own copy for now.
+  A layer that read `global/opencode/agents/<NAME>.md` must call
+  `host_files.py --host opencode --show agents/<NAME>.md`. **Proof:** two new tests in `tests/test_install.py`.
+
+- **The skill search for every CLI: a core-brain MCP server over HTTP (2026-12-19).**
+  `plugins/core-brain/mcp/http.mts` listens on `127.0.0.1:7130` (`CORE_BRAIN_MCP_PORT`) and serves
+  `skills_search`, `skills_load` and `skills_help` (`plugins/skill-gateway/tools.mts`) from the same index and
+  config as the OpenCode plugin, which does not change. The server's MCP `instructions` tell the agent when to
+  search. `global/claude/install-global.sh` installs it as the user service `core-brain-mcp` and registers it
+  in Claude Code. The skill-usage diary and its half-hour reminder work there too: a PostToolUse hook of
+  type `http` calls the server, and both CLIs share `plugins/skill-usage/rules.mts`.
+  **Proof:** `node mcp/test/http.selftest.mts` 24/24.
+
+- **todo-list: the rules out of the OpenCode adapter, a command line, and one op at a time per list
+  (2026-12-16).** For the Jarvis to share an OpenCode session's list with a Claude Code session, the
+  five ops, their validation and the help moved from `index.ts` to `ops.ts` (`runTodo(sessionID,
+  input)`), unchanged; `index.ts` keeps only the OpenCode side (session id, progress, registration,
+  reminder, RPC). `todo.mts <session id> '<json>'` runs the same `runTodo`. A list may now have two
+  writers, so every op runs under `withListLock` (store.ts): a lock directory, a stale one (> 10 s)
+  taken over, and after 5 s the op refuses with nothing changed; an unusable store folder skips the
+  lock and reports its own error, as before. **Proof:** `npm test` 123/123 (3 new in
+  `tests/lock.test.mts`); the concurrency test fails 5 of 5 runs with the lock disabled; `tsc` clean.
+
 - **The plugins' command lines and new tests are TypeScript (2026-12-14).** `feed.mjs`, `changelog.mjs`,
   `skill-gateway.mjs`, `crontab.mjs` and `guard.mjs` are now `.mts`, typed, and Node runs them as they are
   (type stripping, Node 24, the version the installer already requires); so are the help tests

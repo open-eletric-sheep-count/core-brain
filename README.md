@@ -35,6 +35,8 @@ Visit https://github.com/open-eletric-sheep-count/core-brain and follow the "Age
 
 ## Agent Instalation Instructions
 
+For Claude Code, see [INSTALATION.md, section 4b](INSTALATION.md#4b-claude-code).
+
 Set the target CLI to `opencode`, `codex`, or the name of another CLI that needs an explicit adaptation. The agent should inspect your machine and existing configuration,
 then execute and verify the installation. The complete manual is
 [INSTALATION.md](INSTALATION.md) at the repository root.
@@ -206,7 +208,8 @@ unions of the whole night, and every pass also ages the whole base by one point.
 - **`"dreams": true`** — the feature is on, still bounded by `dreamPerDay` (default 1),
   `dreamIdleHours` (default 4) and `dreamEpisodesPerPass`.
 
-**How to make it run by itself:** the `crontab` plugin — `INSTALATION.md` §3.2. On demand, without a
+**How to make it run by itself:** the `crontab` plugin — `INSTALATION.md` §3.2. Its clock
+runs in the core-brain service when that is installed, and in OpenCode otherwise. On demand, without a
 scheduler: `dream.sh now`.
 
 The community default in this repository is `false`; the taulukko install overrides it to `true` in
@@ -276,7 +279,8 @@ store.
 
 ### 4. Agents — the OESC team
 
-The suite also ships the **agent definitions** (`global/opencode/agent/`) — the
+The suite also ships the **agent definitions** (`global/agents/`, one copy that
+the installer writes for OpenCode and Claude Code) — the
 team that develops this project and runs its delivery flows. `ORACLE` is the
 **primary** agent; every other role is a **subagent**:
 
@@ -296,7 +300,7 @@ Most roles have an **`_EXTENDED` twin**: a thin pointer that loads the same
 definition at runtime and has **no fixed model** — it inherits the parent
 session's model (for environments where the default model is not available).
 
-The **flow helpers** (`global/opencode/helpers/`) carry the protocols: the ORACLE
+The **flow helpers** (`global/helpers/`) carry the protocols: the ORACLE
 loads the matching `METHODOLOGY_*` file when a methodology is chosen (Tico and
 Teco Think, scrum team, ORACLE does it all, A New Brain Storm, Batman e Robin);
 the `SUBAGENT-*` files carry the mandatory subagent rules (e.g. the ORACLE is the

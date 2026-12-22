@@ -14,6 +14,9 @@ import sys
 import tempfile
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_files import host_files  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 STATUS = "core-brain: original OpenCode automatic layer"
 EVENTS = ("SessionStart", "UserPromptSubmit")
@@ -301,6 +304,9 @@ def plan(args):
         # Current V2 documents agents/; retain the legacy agent/ tree as well.
         if (source / "agent").is_dir():
             copy_tree(source / "agent", target / "agents", changes)
+        # Agents and helpers have one neutral copy for every CLI (global/agents, global/helpers).
+        for relative, content in host_files("opencode").items():
+            changes.setdefault(target / relative, content)
         if args.wsl_distro:
             raise ValueError(
                 "--wsl-distro is for a Windows Codex client installed from WSL"

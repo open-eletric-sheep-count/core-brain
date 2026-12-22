@@ -53,6 +53,11 @@ The agent-facing changelog is no longer pushed from here: it moved to the
   injected (a warning is logged).
 - `log_path` defaults to `~/.local/share/opencode-context-inject/output.txt`.
 
+## Other CLIs
+
+Claude Code has its own hook with the same configuration format: `global/claude/hooks/context-inject.mts`
+(`INSTALATION.md`, section 4b). Codex uses `global/codex/adapters/context-inject`.
+
 ## Install
 
 Local (dev distribution):

@@ -13,6 +13,7 @@ is one line: `cat ~/.config/opencode/plugins/core-brain/VERSION`.
 | ----------- | ----------------- |
 | OpenCode V2 | `global/opencode` |
 | Codex       | `global/codex`    |
+| Claude Code | `global/claude`   |
 | Other CLI   | Adapter required  |
 
 ## 2. Requirements and download
@@ -61,8 +62,8 @@ The default destination is `~/.config/opencode`, the source is `global/opencode`
 under `plugins/` and skills under `skills/`. Do not register the same package
 again through an additional `plugins` configuration entry.
 
-Agents from `global/opencode/agents/` are installed in
-`~/.config/opencode/agents/`. OpenCode V2 also recognizes the legacy `agent/`
+Agents come from `global/agents/`, the one copy every CLI shares, and are installed in
+`~/.config/opencode/agents/` (how: [section 4.4](#44-global-helpers-and-role-prompts)). OpenCode V2 also recognizes the legacy `agent/`
 directory for backward compatibility; keeping duplicate copies is unnecessary.
 Helpers are copied to `helpers/`.
 Select `ORACLE` in OpenCode, or merge `"default_agent": "ORACLE"` into the
@@ -126,7 +127,12 @@ things must be true:
 1. the dream master switch is on — `"dreams": true` in `~/.config/core-brain/config.json`
    (see the README, "The dream switch"); otherwise every pass is refused at the first call;
 2. the scheduler is on and has a schedule;
-3. the machine actually rests — `minIdleHours` is measured from the USER's own sessions only.
+3. the machine actually rests — `minIdleHours` is measured from the USER's own sessions, in OpenCode and in
+   Claude Code.
+
+With the `core-brain-mcp` service installed ([section 4b](#4b-claude-code)) the clock runs there and ticks
+with every CLI closed; without it, inside OpenCode. The dream itself runs in an OpenCode session either way,
+with the model of its `agent` (or the app's default), so OpenCode and that model must be available.
 
 ```jsonc
 // ~/.config/opencode/plugins/crontab/config.json
@@ -140,6 +146,7 @@ things must be true:
       "everyMinutes": 60,
       "enabled": true,
       "minIdleHours": 4,
+      "onlyIf": "node ../core-brain/mcp/dream-ready.mts ORACLE",
       "agent": "ORACLE",
       "title": "dream-{timestamp}",
       "prompt": "Load the skill `dream` with the skill tool and follow it. The machine has been idle for {idleHours} hours. If that is below 4, do nothing and end. Do not touch anything else."
@@ -154,6 +161,7 @@ things must be true:
   and wrote nothing).
 - **`minIdleHours`** — a pass that would fire earlier creates **no session**; it records the attempt
   and is re-checked on the next tick.
+- **`onlyIf`** — asked before the session is created: no session when dreams are off or today's are done.
 - **`schedulerPrefixes`** — the titles that mark a session as the scheduler's own. They are excluded
   from the idle measurement (a dream session must not reset the clock it was triggered by).
 - **A finished session is removed.** Every session the scheduler creates is deleted once it finishes
@@ -312,10 +320,19 @@ proof that the model, hooks or the running session's tool catalog are working.
 
 | Resource           | Repository source          | Global destination                 |
 | ------------------ | -------------------------- | ---------------------------------- |
-| OpenCode agents    | `global/opencode/agents/`  | `~/.config/opencode/agents/`       |
-| OpenCode helpers   | `global/opencode/helpers/` | `~/.config/opencode/helpers/`      |
+| OpenCode agents    | `global/agents/`           | `~/.config/opencode/agents/`       |
+| OpenCode helpers   | `global/helpers/`          | `~/.config/opencode/helpers/`      |
+| Claude Code agents | `global/agents/`           | `~/.claude/agents/`                |
+| Claude Code helpers | `global/helpers/`         | `~/.claude/helpers/`               |
 | Codex role prompts | `global/codex/rules/`      | `${CODEX_HOME:-~/.codex}/roles/`   |
 | Codex helpers      | `global/codex/helpers/`    | `${CODEX_HOME:-~/.codex}/helpers/` |
+
+**One copy, one sheet per CLI.** `global/agents/` and `global/helpers/` are neutral: where a CLI has its
+own name for something, the text carries a mark (`{{home}}`, `{{tool:question}}`), and lines for some CLIs
+only sit between `<!-- only: claude -->` and `<!-- end -->`. `global/hosts/<cli>.json` is the sheet that
+answers the marks, and `scripts/host_files.py` writes each CLI's files. A mark without an answer stops the
+installation. Edit the neutral copy, never an installed file. Codex still has its own copy
+(`global/codex/rules`, `global/codex/helpers`) and does not use the sheets yet.
 
 The complete `bash install.sh --host opencode` and `--host codex` commands
 install the corresponding helpers automatically. To copy only the helper files
@@ -323,8 +340,7 @@ without changing MCPs, memory or hooks, review existing files, then use:
 
 ```bash
 # OpenCode
-mkdir -p "$HOME/.config/opencode/helpers"
-cp -R global/opencode/helpers/. "$HOME/.config/opencode/helpers/"
+python3 scripts/host_files.py --host opencode   # agents and helpers; --dry-run only counts
 
 # Codex: the same directory must be the home used by the Codex process
 codex_target="${CODEX_HOME:-$HOME/.codex}"
@@ -412,6 +428,39 @@ After any installation, inspect `/hooks` in Codex and restart as required. Verif
 startup and compaction with the selected ORACLE file, plus the current skill/MCP
 catalog. Helpers are loaded only when needed; they are not all injected on startup.
 
+## 4b. Claude Code
+
+```bash
+bash global/claude/install-global.sh
+```
+
+It can be repeated: only what changed is written, and other agents, MCP servers and hooks stay as they are.
+
+| What | Where |
+| ---- | ----- |
+| Agents and helpers | `~/.claude/agents/`, `~/.claude/helpers/` |
+| `core-brain-mcp`, a user service (systemd) | `http://127.0.0.1:7130/mcp`; port: `CORE_BRAIN_MCP_PORT` |
+| MCP server `core-brain`, user scope | `~/.claude.json` |
+| Hook after each tool (`PostToolUse`, type `http`) | `~/.claude/settings.json` |
+| Injection hook (`SessionStart`, `SubagentStart`) and its list | `~/.claude/hooks/core-brain/`, `~/.claude/context-inject.json` |
+
+- **Agents.** `claude --agent ORACLE` starts a session as the ORACLE; ordinary sessions do not change. The
+  other roles are subagents any session can call. The `_EXTENDED` twins are not installed, because Claude
+  Code chooses the model per call, nor are the `CB_*` agents, which test the OpenCode memory plugin.
+- **Skills.** `skills_search` and `skills_load` read the same index as OpenCode's `skill-gateway`.
+- **Reminder and diary.** The hook records used skills and reminds a session that has gone half an hour
+  without any (`plugins/skill-usage`).
+- **Clock.** The service also keeps the clock of the `crontab` plugin ([section 3.2](#32-the-scheduler-optional--dreams-while-the-machine-rests)).
+- **File injection.** `~/.claude/context-inject.json` lists the files put in front of each agent, in the same
+  format as the OpenCode plugin ([section 4.5](#45-injector-configurations-and-path-resolution)): `ALL` for
+  everyone, or an agent's name; `session.created` (a new session, `/clear`, a subagent) and
+  `session.compacted`. Paths are absolute, start with `~/`, or are relative to `~/.claude`. It is installed
+  empty and never overwritten; a change counts from the next session. Claude Code cuts long hook texts, so
+  above 9,500 characters in total the agent gets the list of files to read instead.
+- **Not there yet:** the automatic memory and dreams.
+
+Open a new session to see them: `/agents` lists the agents and `/mcp` the server.
+
 ## 5. Options, runtime, updates and rollback
 
 | Option                   | Meaning                                                                                 |
@@ -479,6 +528,10 @@ containing rollback still require host reconstruction. The separate Codex
 startup/compaction hooks, with the limits documented in its
 [README](global/codex/adapters/context-inject/README.md). OpenCode per-role
 memory identity is not supplied by the Codex adaptation.
+
+For the agents and helpers, a new CLI needs a sheet in `global/hosts/` and, if its agent files have another
+header, a branch in `header()` of `scripts/host_files.py`. A CLI that speaks MCP over HTTP gets the skills
+from the `core-brain-mcp` server with nothing but its address.
 
 ## 7. Verification and references
 
