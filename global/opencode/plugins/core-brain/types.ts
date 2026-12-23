@@ -429,6 +429,11 @@ export interface Engine {
    */
   resolvePolicy(agentName: string): AgentPolicy;
   /**
+   * The policies written in `config.json` (agents absent from it resolve to the default policy). Lets a
+   * client that reaches the engine over HTTP answer `resolvePolicy` without a round trip.
+   */
+  policies(): AgentPolicy[];
+  /**
    * How many memories the automatic block carries, read from `config.json`
    * (`memoriesPerContext`, default 5) — ONE setting for every agent (USER,
    * 2026-11-19: one global setting is enough). `0` means no block.

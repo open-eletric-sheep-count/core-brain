@@ -25,7 +25,27 @@ mental-map design in §3 remains a roadmap, beyond the implemented memory store.
 
 ## Getting started
 
-**Install by giving your coding agent the prompt below.** 
+Install [Node.js 24](https://nodejs.org) or newer first. Then, on Linux, macOS or Windows:
+
+```bash
+npx @oesc/core-brain install
+```
+
+It asks which clients to install for (OpenCode, Codex, Claude Code — it shows the ones it finds) and which
+one is the main client, where the dreams run. It installs everything core-brain has for each of them,
+merging its entries into your configuration without replacing anything of yours, and keeps the
+`core-brain-mcp` service running (systemd on Linux, launchd on macOS, a logon task on Windows).
+
+```bash
+npx @oesc/core-brain doctor      # check that it is installed and running
+npx @oesc/core-brain update      # install again with the same answers
+npx @oesc/core-brain uninstall   # remove what it added; your memories stay
+```
+
+No questions: `npx @oesc/core-brain install --yes --clients opencode,claude --main opencode`.
+`--dry-run` shows what would change. The older ways below still work.
+
+**Or install by giving your coding agent the prompt below.**
 
 ```plantext
 Visit https://github.com/open-eletric-sheep-count/core-brain and follow the "Agent Instalation Instructions"

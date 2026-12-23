@@ -5,6 +5,88 @@ Newest on top.
 
 ## [Unreleased]
 
+- **The SECRETARY and ISOLATED agents left the public repository (2026-12-23).** Both are personal agents:
+  their Codex rules (`global/codex/rules/SECRETARY*.md`, `global/codex/rules/ISOLATED.md`) were removed.
+  `batman-and-robin` researches by itself in its research branch, bounded, keeping only a digest, instead of
+  delegating to the SECRETARY, and the skill-gateway default restricts no skill. A private overlay that keeps
+  these agents installs its own copies over the public files.
+- **One installer for every system and client: `npx @oesc/core-brain install` (2026-12-23).** A Node
+  program (`installer/`, published as the npm package `@oesc/core-brain`, `package.json` at the root) asks
+  which clients to install for — OpenCode, Codex, Claude Code, showing the ones found on the machine — and
+  which one is the main client, written as `defaultClient` in the memory policy. It installs what the three
+  older installers did (the OpenCode tree and agents, the Codex adapters, hooks and `[mcp_servers.core-brain]`,
+  the Claude Code agents, hooks and MCP entry, the merged memory policy, the pinned embedding runtime),
+  merging its entries into the user's files without replacing anything else, and registers the core-brain
+  MCP in `opencode.json` (until now a manual step). The `core-brain-mcp` service runs under systemd
+  (Linux), launchd (macOS) or a logon task (Windows); before, only systemd. Python, Bash and Git are no
+  longer needed: only Node 24. `update` reinstalls with the saved answers (`<memory-home>/install.json`),
+  `doctor` checks files, runtime and service, `uninstall` removes what it added and keeps the memories.
+  The Python and Bash installers stay as they were. **Proof:** `node --test tests/installer.test.mjs` 4/4
+  (three clients installed with the user's settings kept, an update that writes nothing, an uninstall that
+  gives back the user's files and keeps the memories, the Linux and macOS service definitions); the same
+  install on a throwaway home compared with `scripts/install_global.py` gives the same files, apart from
+  key order, `defaultClient` and the new `opencode.json` entry. Not run: macOS and Windows themselves, the
+  services started for real, and the npm publication. The new `Installer` workflow
+  (`.github/workflows/installer.yml`) runs that part on real macOS, Windows and Linux machines: install,
+  `doctor` until the service answers, uninstall, and the service no longer answering.
+
+- **The schedules speak CronCreate and run in Claude Code too, through MCP tools (2026-12-23).** A `crontab`
+  schedule may use `cron` (5 fields, local time) and `recurring: false` (runs once, then leaves the config),
+  as Claude Code's `CronCreate` does, and `client: "claude"` runs its prompt with `claude -p [--agent A]` on
+  this machine (new `cron.mts`); a schedule without `client` takes the new `defaultClient` of the core-brain
+  config (`opencode` when absent). The core-brain service serves `crontab_create`, `crontab_list`,
+  `crontab_update`, `crontab_delete`, `crontab_run` and `crontab_help` (`mcp/crontab-tools.mts`) to every
+  CLI. The plugin now ships with **no schedules**; an install points the core-brain config at its own file
+  (`"crontab": { "configFile": … }`), which replaces the plugin's and is the one the tools edit — without
+  it they only read. Claude Code's own schedulers are not used: `CronCreate` lives only inside an open
+  session, and its cloud tasks run away from this machine. **Proof:** `node --test test/cron.test.mts` 4/4
+  (cron rules, first run waits, the default client, a one-shot `claude -p` run by a stand-in and removed),
+  `node --test mcp/test/crontab-tools.selftest.mts` 2/2, `node mcp/test/http.selftest.mts` 24 PASS, the
+  existing crontab tests 25 + 44 + 5 PASS.
+
+- **`agent-model-guard` removed (2026-12-22).** The OpenCode plugin that limited subagent launches per engine
+  and wrote the launch ledger (`~/.local/state/opencode/launches.jsonl`, `launch-ledger.sh`) is gone, with its
+  `agentModelGuard` config section, the installer step that added it, `INSTALATION.md` §3.3 and
+  `context-inject/LAUNCH_LEDGER_HOWTO.md` (no longer injected). The USER's decision: the engine it protected
+  no longer needs it. **Proof:** `python3 -m unittest tests.test_install` — 24 run, the new
+  `test_the_launch_guard_is_not_installed` passes; the same 2 failures as on HEAD (`ORACLE_EXTENDED.md`,
+  `index.ts` copied unchanged), not this change.
+
+- **Claude Code gets the changelog too (2026-12-22).** The core-brain service runs the `changelog` plugin
+  unchanged behind `mcp/claude-changelog.mts`: on each prompt a Claude Code session is told, once, the feed
+  entries it has not seen (`UserPromptSubmit`), and after a call that used a renamed name it is told the new
+  one (`PostToolUse`); `changelog` and `changelog_help` are tools of the service's MCP endpoint. Same feeds
+  (`~/.config/opencode/changelogs.d`) and same "seen" record as OpenCode. `global/claude/install-global.sh`
+  registers both hooks at `/hook/claude/changelog`. Without the changelog plugin the service's other tools
+  still answer. **Proof:** `node --test mcp/test/claude-changelog.selftest.mts` 4/4, `node
+  mcp/test/http.selftest.mts` 24 PASS 0 FAIL; the hook registration run twice on a copy of `settings.json`
+  (second run untouched).
+
+- **The memory lives in the core-brain service, for OpenCode and Claude Code (2026-12-22).** The always-on
+  service (`mcp/http.mts`) loads the engine once and serves it under `/memory/*` (`mcp/memory-routes.mts`).
+  The OpenCode plugin no longer loads it: `remote-engine.ts` talks to the service, and the plugin loads its own
+  engine only when it is given its own store (the tests) or with `CORE_BRAIN_ENGINE=local`; with the service
+  down, memory is off and logged until it answers (tried every minute), never a second engine in OpenCode.
+  A call that cannot reach the service tells the agent «temporarily unavailable, try again in one minute, do
+  not tell the USER yet»; after `CORE_BRAIN_SERVICE_ATTEMPTS` failures in a row (default 5) it says
+  «permanently unavailable, tell the USER now». Claude Code gets the same memory through `mcp/claude-memory.mts`, which runs the OpenCode
+  plugin unchanged behind five `http` hooks and the `core_memory` tool; `global/claude/install-global.sh`
+  registers them. Identity: the USER's session is ORACLE, a subagent with an agent file is that agent, and
+  any other subagent stores in `global`; the PreToolUse hook writes the caller, and a call without it is
+  refused. New `Engine.policies()`. **Proof:** `node --test mcp/test/memory-routes.selftest.mts` 6/6,
+  `node --test mcp/test/claude-memory.selftest.mts` 6/6, `node mcp/test/http.selftest.mts` all passed,
+  `bash check.sh` all suites; the hook registration run twice on a copy of `settings.json` (second run
+  untouched). `mcp/test/engine.selftest.mjs` fails 8 cases without `CORE_BRAIN_STORE=json` (they expect the
+  JSON store) and 0 with it — not this change.
+
+- **The USER's own Claude Code session can get its files, and an addendum follows the CLI (2026-12-22).**
+  `context-inject.json` has a new key, `MAIN`: the session the USER talks to, which Claude Code starts without
+  an agent name; a subagent without a name still gets `ALL` only. `scripts/host_files.py --show … --append
+  FILE` glues a layer's addendum after an agent with its marks (`{{host}}`, `{{tool:…}}`, `<!-- only: … -->`)
+  resolved for that CLI. **Proof:** `node --test global/claude/hooks/context-inject.test.mts` 6/6; the
+  OpenCode ORACLE composed with the taulukko addendum differs from the installed one only where the addendum
+  now uses marks.
+
 - **File injection for Claude Code (2026-12-19).** `global/claude/hooks/context-inject.mts` does there what the
   `context-inject` plugin does in OpenCode: the files listed in `~/.claude/context-inject.json` (`ALL` or an
   agent's name) reach each new session and subagent, and come again after a compaction. The list ships empty
@@ -871,7 +953,7 @@ installed as `~/.config/opencode/plugins/core-brain/VERSION`. Anything below 1.2
 
 ### Changed — 2026-10-23
 
-- **`Build` workflow: the scanner is downloaded with `curl` and `sonar-scanner` runs directly; the SonarQube stack must be up** (USER report, 2026-10-23 — every push since 2026-10-22 failed with `Action failed: Unexpected HTTP response: 403`): the `SonarSource/sonarqube-scan-action` setup step fetched `sonar-scanner-cli-8.1.0.6389-linux-x64.zip` through its own HTTP client and got **403**, while the very same URL answers **200** to `curl` on the same runner (verified: 61,626,644 bytes downloaded, `sonar-scanner --version` → `SonarScanner CLI 8.1.0.6389`). `.github/workflows/build.yml` now pins `SCANNER_VERSION: 8.1.0.6389`, caches the extracted scanner in `<workspace>/../.sonar-scanner-cache` (the workspace is cleaned by `actions/checkout`), downloads only on a cold cache, adds it to `PATH` and runs `sonar-scanner` with the same `SONAR_TOKEN` / `SONAR_HOST_URL` secrets; `actions/checkout` moved from the v4.3.1 SHA to **v5.0.0** (`fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09`), clearing the `Node.js 20 is deprecated` annotation. **Second, distinct cause found once the download worked:** the scan died with `Failed to query server version: Call to URL [.../api/v2/analysis/version] failed: null` because the local SonarQube stack was **down** — podman containers `sonar-cube-postgres` (exited ~41 h earlier, exit 0) and `sonar-cube-sonarqube` (state `Created`, never started after the runner moved to `templates/sonar-qube/actions-runner`), compose project `/media/gandb/workspace/templates/scripts/docker-files/sonnar-cube`. The stack was started (`podman-compose up -d`, falling back to `podman start`), `/api/system/status` answered `UP` (server id `75543C7E-AaEV4HO8IgntGSkuKsh7`, build 26.9.0.129388 — the same id as the last green run) and the failed job's rerun finished **`completed / success`** with `Communicating with SonarQube Community Build 26.9.0.129388`, `Analysis report uploaded in 89ms`, `ANALYSIS SUCCESSFUL` (run 39963094391). Open risk: the containers do not come back on their own after a migration/reboot despite `--restart unless-stopped`; the build depends on someone starting them.
+- **`Build` workflow: the scanner is downloaded with `curl` and `sonar-scanner` runs directly; the SonarQube stack must be up** (USER report, 2026-10-23 — every push since 2026-10-22 failed with `Action failed: Unexpected HTTP response: 403`): the `SonarSource/sonarqube-scan-action` setup step fetched `sonar-scanner-cli-8.1.0.6389-linux-x64.zip` through its own HTTP client and got **403**, while the very same URL answers **200** to `curl` on the same runner (verified: 61,626,644 bytes downloaded, `sonar-scanner --version` → `SonarScanner CLI 8.1.0.6389`). `.github/workflows/build.yml` now pins `SCANNER_VERSION: 8.1.0.6389`, caches the extracted scanner in `<workspace>/../.sonar-scanner-cache` (the workspace is cleaned by `actions/checkout`), downloads only on a cold cache, adds it to `PATH` and runs `sonar-scanner` with the same `SONAR_TOKEN` / `SONAR_HOST_URL` secrets; `actions/checkout` moved from the v4.3.1 SHA to **v5.0.0** (`fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09`), clearing the `Node.js 20 is deprecated` annotation. **Second, distinct cause found once the download worked:** the scan died with `Failed to query server version: Call to URL [.../api/v2/analysis/version] failed: null` because the local SonarQube stack was **down** — podman containers `sonar-cube-postgres` (exited ~41 h earlier, exit 0) and `sonar-cube-sonarqube` (state `Created`, never started after the runner moved to `templates/sonar-qube/actions-runner`), compose project the SonarQube compose folder of the runner machine. The stack was started (`podman-compose up -d`, falling back to `podman start`), `/api/system/status` answered `UP` (server id `75543C7E-AaEV4HO8IgntGSkuKsh7`, build 26.9.0.129388 — the same id as the last green run) and the failed job's rerun finished **`completed / success`** with `Communicating with SonarQube Community Build 26.9.0.129388`, `Analysis report uploaded in 89ms`, `ANALYSIS SUCCESSFUL` (run 39963094391). Open risk: the containers do not come back on their own after a migration/reboot despite `--restart unless-stopped`; the build depends on someone starting them.
 
 
 ### Changed — 2026-10-22
@@ -942,9 +1024,9 @@ installed as `~/.config/opencode/plugins/core-brain/VERSION`. Anything below 1.2
 
 ### Changed
 - **The `Build` workflow no longer uses `SonarSource/sonarqube-scan-action` — the scanner is downloaded with `curl` and invoked directly** (USER report, 2026-10-23: every push since 2026-10-22 failed with `Action failed: Unexpected HTTP response: 403`): the action's setup step fetched `sonar-scanner-cli-8.1.0.6389-linux-x64.zip` through its own HTTP client and got 403, while the very same URL answers 200 to `curl` on the same runner (verified: 61,626,644 bytes downloaded) — so the failing layer was removed instead of worked around. The workflow (`.github/workflows/build.yml`) now pins `SCANNER_VERSION: 8.1.0.6389`, caches the extracted scanner in `<workspace>/../.sonar-scanner-cache` (the workspace itself is cleaned by `actions/checkout`), downloads only on a cold cache, adds the scanner to `PATH` and runs `sonar-scanner` with the same `SONAR_TOKEN` / `SONAR_HOST_URL` secrets. `actions/checkout` moved from the v4.3.1 SHA to **v5.0.0** (`fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09`), clearing the `Node.js 20 is deprecated` annotation. Evidence executed locally 2026-10-23: the workflow YAML parses (`yaml.safe_load`) with steps `checkout` + `Install Sonar Scanner CLI` + `SonarQube Scan`; the install snippet downloaded and extracted the zip; `sonar-scanner --version` printed `SonarScanner CLI 8.1.0.6389` (exit 0). The 403 inside the action's HTTP client itself is still unexplained — the failure mode is bypassed, not diagnosed.
-- **core-brain store default moved to `~/.config/core-brain/`** (USER decision, 2026-10-04): without an override the store now resolves to `~/.config/core-brain/` — records and vectors at the root, engine runtime at `~/.config/core-brain/runtime`, model weights at `~/.config/core-brain/models`, policy at `~/.config/core-brain/config.json` — instead of `~/.core-brain/`. Why: the USER wants the store under the OpenCode config directory. What changed: the code defaults (`index.ts`, `store.ts`, `engine/embedder.ts`) and the scripts `install-runtime.sh` / `prune-runtime.sh`; the live docs (`README.md`, `INSTALACAO.md`, `test/CONTRACT.md`, `TASKS.md`) now read the new path; ADR `docs/adr/0004-core-brain-store-moves-to-config-dir.md` records the decision and ADR 0001 carries the `Superseded by ADR 0004` pointer (data root only). Evidence: `check.sh` exit 0 (matrix 13/13 + timeline 8/8); `mcp/check.sh` exit 0 (Layer-A 19/19 + Layer-B 27/27); the existing store was copied `~/.core-brain/` → `~/.config/core-brain/` and verified `diff -r` = 0 differences over 3213 files with identical MD5 on the 22 store files. **Pending activation:** the `CORE_BRAIN_HOME` entry in project-generator's `global/opencode/opencode.json` still points at `/home/gandb/.core-brain`, so the running MCP keeps using the old store until the USER updates that entry and restarts OpenCode; the old directory is deliberately **not** deleted until then.
+- **core-brain store default moved to `~/.config/core-brain/`** (USER decision, 2026-10-04): without an override the store now resolves to `~/.config/core-brain/` — records and vectors at the root, engine runtime at `~/.config/core-brain/runtime`, model weights at `~/.config/core-brain/models`, policy at `~/.config/core-brain/config.json` — instead of `~/.core-brain/`. Why: the USER wants the store under the OpenCode config directory. What changed: the code defaults (`index.ts`, `store.ts`, `engine/embedder.ts`) and the scripts `install-runtime.sh` / `prune-runtime.sh`; the live docs (`README.md`, `INSTALACAO.md`, `test/CONTRACT.md`, `TASKS.md`) now read the new path; ADR `docs/adr/0004-core-brain-store-moves-to-config-dir.md` records the decision and ADR 0001 carries the `Superseded by ADR 0004` pointer (data root only). Evidence: `check.sh` exit 0 (matrix 13/13 + timeline 8/8); `mcp/check.sh` exit 0 (Layer-A 19/19 + Layer-B 27/27); the existing store was copied `~/.core-brain/` → `~/.config/core-brain/` and verified `diff -r` = 0 differences over 3213 files with identical MD5 on the 22 store files. **Pending activation:** the `CORE_BRAIN_HOME` entry in project-generator's `global/opencode/opencode.json` still points at `~/.core-brain`, so the running MCP keeps using the old store until the USER updates that entry and restarts OpenCode; the old directory is deliberately **not** deleted until then.
 - **EN consistency sweep — repo prose to English** (USER request 2026-10-02, plan `docs/temp/pt-to-en-translation-plan.md`): translated the remaining in-scope pt-BR prose to English across docs markdown, agent/helper markdown, plugin markdown, shell-script comments + user-facing messages, code comments, and `package.json` `description` fields. The only user-visible behavior change: the TUI sidebar label `Todos (n)` renamed to **`All (n)`** (`global/opencode/plugins/todo-list/tui.tsx`). Preserved verbatim (not prose): the five evidence fixtures in `docs/temp/`, `.bot-forum/*`, file/identifier names (`INSTALACAO.md`, `troca-ferramenta.md`, `rca-metodologia-pergunta-3x.md`), the quoted USER triggers in `core-brain-mcp.md` / `core-brain-migration-plan.md`, the quoted USER rulings/choices in `core-brain-v2.md`, the quoted PT counter-example labels in `ORACLE.md` (incl. `PARAR SIMULAÇÃO` and `"com a skill <id>"`), and `docs/temp/core-brain-mcp-user-criteria.md` (verbatim PT USER task). Evidence executed 2026-10-02: accent-set + wide word-net `rg` scans → zero in-scope hits (all residual hits classified as the intentional preserve set or English identifier/URL false positives — `todo` inside `todo-list` identifiers, `.com` inside URLs); `bash -n` clean on all modified `.sh`; JSON parse clean on all `package.json`; `bash global/opencode/plugins/todo-list/check.sh` → import smoke check + `tsc` typecheck OK ("All checks passed for: todo-list").
-- **Removed the personal injection path from `context-inject/config.json` — the public repo no longer ships user-specific configuration** (`global/opencode/plugins/context-inject/config.json`; USER request 2026-10-02): the reserved `ALL` key carried the absolute personal path `/home/gandb/.config/opencode/PERSONAL_RULES.md` (added in commit `cf30642`), which does not belong in an opensource repository. The personal injection now lives in the private **project-generator** repository at the same relative path, which is copied **over** this tree at install time (that repo's `src/install-global.sh` installs core-brain first and project-generator last). This file keeps only the generic `ORACLE` HOWTO injections (`TODO_TOOL_HOWTO.md`, `LAUNCH_LEDGER_HOWTO.md`), which resolve relative to the plugin directory. **Exposure note:** the personal path remains in this repository's git history (`cf30642`, already pushed to `origin/main`) — rewriting it is a git write and was NOT performed; that is the USER's decision. Evidence executed 2026-10-02: `python3 -c json.load(...)` on both copies → valid JSON; `grep PERSONAL_RULES` over the tree → zero hits outside journal/temp files; the overlay test in the project-generator repo → 10/10 PASS.
+- **Removed the personal injection path from `context-inject/config.json` — the public repo no longer ships user-specific configuration** (`global/opencode/plugins/context-inject/config.json`; USER request 2026-10-02): the reserved `ALL` key carried the absolute personal path `~/.config/opencode/PERSONAL_RULES.md` (added in commit `cf30642`), which does not belong in an opensource repository. The personal injection now lives in the private **project-generator** repository at the same relative path, which is copied **over** this tree at install time (that repo's `src/install-global.sh` installs core-brain first and project-generator last). This file keeps only the generic `ORACLE` HOWTO injections (`TODO_TOOL_HOWTO.md`, `LAUNCH_LEDGER_HOWTO.md`), which resolve relative to the plugin directory. **Exposure note:** the personal path remains in this repository's git history (`cf30642`, already pushed to `origin/main`) — rewriting it is a git write and was NOT performed; that is the USER's decision. Evidence executed 2026-10-02: `python3 -c json.load(...)` on both copies → valid JSON; `grep PERSONAL_RULES` over the tree → zero hits outside journal/temp files; the overlay test in the project-generator repo → 10/10 PASS.
 
 ### Added
 

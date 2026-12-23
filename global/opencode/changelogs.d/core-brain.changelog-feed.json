@@ -1,8 +1,33 @@
 {
   "source": "core-brain",
   "title": "core-brain",
-  "version": "2026-12-16.1",
+  "version": "2026-12-23.1",
   "entries": [
+    {
+      "version": "2026-12-23.1",
+      "date": "2026-12-23",
+      "title": "Schedules through MCP: `crontab_create`, `crontab_list`, `crontab_update`, `crontab_delete`, `crontab_run`",
+      "changes": [
+        "To run a prompt on a schedule, use `crontab_create { cron, prompt, recurring?, client?, agent? }` of the core-brain MCP server, not Claude Code's CronCreate: it is kept on disk and runs on this machine. `client: \"claude\"` runs it with `claude -p`; the default is an OpenCode session. Read `crontab_help`."
+      ]
+    },
+    {
+      "version": "2026-12-22.2",
+      "date": "2026-12-22",
+      "title": "The launch guard and the launch ledger are gone",
+      "breaking": true,
+      "changes": [
+        "There are no per-engine launch limits any more, and no launch ledger: `launch-ledger.sh` and `~/.local/state/opencode/launches.jsonl` no longer exist. After a dispatch returns cancelled, check the files it should have produced before dispatching again."
+      ]
+    },
+    {
+      "version": "2026-12-22.1",
+      "date": "2026-12-22",
+      "title": "`changelog` and `changelog_help` in Claude Code",
+      "changes": [
+        "Claude Code sessions are told what changed, like OpenCode ones, and can ask with the `changelog` and `changelog_help` tools of the core-brain MCP server."
+      ]
+    },
     {
       "version": "2026-12-16.1",
       "date": "2026-12-16",

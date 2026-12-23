@@ -63,21 +63,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(feed['version'], feed['entries'][0]['version'])
         self.assertFalse((self.target / 'plugins/context-inject/AGENT_CHANGELOG.md').exists())
 
-    def test_opencode_adds_the_guard_section_once_and_keeps_the_users_own(self):
-        self.memory.mkdir()
-        (self.memory / 'config.json').write_text(json.dumps({'agents': []}))
+    def test_the_launch_guard_is_not_installed(self):
         self.run_install('opencode')
-        actual = json.loads((self.memory / 'config.json').read_text())
-        self.assertEqual(actual['agentModelGuard'], {'enabled': True, 'engines': {}})
-        self.assertTrue((self.target / 'plugins/agent-model-guard/index.ts').is_file())
-        own = {'enabled': True, 'engines': {'SGLang': {'maxDepth': 1, 'maxChildren': 1}}}
-        actual['agentModelGuard'] = own
-        (self.memory / 'config.json').write_text(json.dumps(actual))
-        self.run_install('opencode')
-        self.assertEqual(json.loads((self.memory / 'config.json').read_text())['agentModelGuard'], own)
-
-    def test_codex_install_has_no_guard_section(self):
-        self.run_install('codex')
         self.assertNotIn('agentModelGuard', json.loads((self.memory / 'config.json').read_text()))
         self.assertFalse((self.target / 'plugins/agent-model-guard').exists())
 

@@ -13,6 +13,9 @@
 #   a PostToolUse hook of type "http" in ~/.claude/settings.json: after each tool Claude Code tells the
 #   server, which keeps the diary of used skills and, after half an hour without any, answers with the
 #   reminder that skills are searchable. With the server down, work goes on without it.
+#   http hooks for the changelog (UserPromptSubmit, PostToolUse): each session is told, once, what changed
+#   in the tools it uses (the feeds in ~/.config/opencode/changelogs.d), and the new name when a call used
+#   an old one; the tools changelog and changelog_help come with the MCP server.
 #   hooks/context-inject.mts, at session and subagent start and after a compaction: puts the files listed in
 #   ~/.claude/context-inject.json in front of the agent. The list starts empty and is never overwritten.
 #
@@ -103,6 +106,34 @@ for (const event of ["SessionStart", "SubagentStart"]) {
     .map((group) => ({ ...group, hooks: (group.hooks ?? []).filter((hook) => !/core-brain\/context-inject\.mts/.test(hook.command ?? "")) }))
     .filter((group) => group.hooks.length > 0);
   settings.hooks = { ...settings.hooks, [event]: [...others, { hooks: [{ type: "command", command: process.env.INJECT, timeout: 10 }] }] };
+}
+// The memory (claude-memory.mts in the service): the block at the start and after a compaction, learning from
+// the prompts and from what a compaction discards, and the caller written into core_memory's input.
+const memoryUrl = process.env.HOOK + "/memory";
+const isMemory = (hook) => /^http:\/\/127\.0\.0\.1:\d+\/hook\/claude\/memory$/.test(hook.url ?? "");
+const memoryHooks = {
+  SessionStart: {}, SubagentStart: {}, UserPromptSubmit: {}, PreCompact: {},
+  PreToolUse: { matcher: "mcp__core-brain__core_memory" },
+};
+for (const [event, extra] of Object.entries(memoryHooks)) {
+  const groups = settings.hooks?.[event] ?? [];
+  if (groups.some((group) => group.matcher === extra.matcher && (group.hooks ?? []).some((hook) => hook.url === memoryUrl))) continue;
+  const others = groups
+    .map((group) => ({ ...group, hooks: (group.hooks ?? []).filter((hook) => !isMemory(hook)) }))
+    .filter((group) => group.hooks.length > 0);
+  settings.hooks = { ...settings.hooks, [event]: [...others, { ...extra, hooks: [{ type: "http", url: memoryUrl, timeout: 10 }] }] };
+}
+// The changelog (claude-changelog.mts in the service): the entries a session has not seen, on its prompt, and
+// the new name when a call used an old one.
+const changelogUrl = process.env.HOOK + "/changelog";
+const isChangelog = (hook) => /^http:\/\/127\.0\.0\.1:\d+\/hook\/claude\/changelog$/.test(hook.url ?? "");
+for (const event of ["UserPromptSubmit", "PostToolUse"]) {
+  const groups = settings.hooks?.[event] ?? [];
+  if (groups.some((group) => (group.hooks ?? []).some((hook) => hook.url === changelogUrl))) continue;
+  const others = groups
+    .map((group) => ({ ...group, hooks: (group.hooks ?? []).filter((hook) => !isChangelog(hook)) }))
+    .filter((group) => group.hooks.length > 0);
+  settings.hooks = { ...settings.hooks, [event]: [...others, { hooks: [{ type: "http", url: changelogUrl, timeout: 5 }] }] };
 }
 if (JSON.stringify(settings) === before) {
   console.log("    hooks: already registered (untouched)");

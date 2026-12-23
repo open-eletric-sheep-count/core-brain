@@ -27,7 +27,7 @@ cpSync(join(PLUGINS, "skill-gateway"), join(home, "plugins", "skill-gateway"), {
 cpSync(join(PLUGINS, "skill-usage"), join(home, "plugins", "skill-usage"), { recursive: true });
 cpSync(join(PLUGINS, "core-brain", "mcp"), join(home, "plugins", "core-brain", "mcp"), { recursive: true });
 writeFileSync(join(home, "plugins", "skill-gateway", "config.json"),
-  JSON.stringify({ sources: ["~/skills"], skills: { "mail-secret": { agents: ["SECRETARY"] } } }));
+  JSON.stringify({ sources: ["~/skills"], skills: { "mail-secret": { agents: ["MAILER"] } } }));
 skill("pdf-tools", "Extract text from a pdf.");
 skill("mail-secret", "Sort the mail in a pdf.");
 

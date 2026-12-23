@@ -2841,6 +2841,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
   return {
     invoke,
     resolvePolicy: requirePolicy,
+    policies: () => [...policyByName.values()],
     memoriesPerContext: () => readMemoriesPerContext(existsSync(configPath) ? configPath : null),
     memoryTestSet: () => readMemoryTestSet(existsSync(configPath) ? configPath : null),
     injectionLog: () => readInjectionLog(existsSync(configPath) ? configPath : null),

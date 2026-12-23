@@ -1,7 +1,9 @@
 // core-brain over HTTP — one server, always on, for every CLI (OpenCode, Claude Code, …).
 //
 // The logic lives behind this server and each CLI keeps only a thin shell: a client that speaks MCP needs
-// nothing but the address. Today it serves the skill tools; the memory tools still run in `server.mts`.
+// nothing but the address. It serves the skill tools, and the memory engine under /memory/*: loaded once
+// here, it no longer starts inside every OpenCode process (1.6 s and about 1 GB each). It also serves the
+// changelog feeds to Claude Code (claude-changelog.mts).
 //
 // It also keeps the clock of the `crontab` plugin, which then ticks with every CLI closed.
 //
@@ -12,6 +14,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { onClaudeHook } from "../../skill-usage/rules.mts";
 import { callSkillTool, INSTRUCTIONS, SKILL_TOOLS } from "../../skill-gateway/tools.mts";
+import { memoryRoute } from "./memory-routes.mts";
+import { callMemoryTool, memoryTool, onClaudeMemoryHook } from "./claude-memory.mts";
+import { callChangelogTool, changelogTools, onClaudeChangelogHook } from "./claude-changelog.mts";
+import { callCrontabTool, crontabTools } from "./crontab-tools.mts";
 
 const PORT = Number(process.env.CORE_BRAIN_MCP_PORT || 7130);
 const LOOPBACK = /^(127\.0\.0\.1|localhost)(:\d+)?$/;
@@ -31,12 +37,25 @@ async function handle(method: string, params: Record<string, any>): Promise<obje
       };
     case "ping":
       return {};
-    case "tools/list":
-      return { tools: SKILL_TOOLS };
+    case "tools/list": {
+      const memory = await memoryTool().catch((error) => {
+        console.error(`[core-brain mcp] core_memory not listed: ${error?.message ?? error}`);
+        return null;
+      });
+      const changelog = await changelogTools().catch((error) => {
+        console.error(`[core-brain mcp] changelog tools not listed: ${error?.message ?? error}`);
+        return [];
+      });
+      return { tools: [...SKILL_TOOLS, ...(memory ? [memory] : []), ...changelog, ...(await crontabTools())] };
+    }
     case "tools/call": {
       let text: string | null;
       try {
-        text = await callSkillTool(String(params.name), params.arguments ?? {});
+        text = params.name === "core_memory"
+          ? await callMemoryTool(params.arguments ?? {})
+          : await callChangelogTool(String(params.name), params.arguments ?? {}) ??
+            await callCrontabTool(String(params.name), params.arguments ?? {}) ??
+            await callSkillTool(String(params.name), params.arguments ?? {});
       } catch (error) {
         return { content: [{ type: "text", text: `ERROR: ${(error as Error)?.message ?? error}` }], isError: true };
       }
@@ -58,8 +77,12 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   if (!LOOPBACK.test(request.headers.host ?? "") || (origin && !LOOPBACK.test(origin.replace(/^https?:\/\//, "")))) {
     return reply(response, 403);
   }
+  if (request.url?.startsWith("/memory/")) return memoryRoute(request, response);
   // /hook/claude takes what Claude Code sends after each tool (a hook of type "http") and answers it.
-  if (request.url !== "/mcp" && request.url !== "/hook/claude") return reply(response, 404);
+  const hooks = ["/hook/claude", "/hook/claude/memory", "/hook/claude/changelog"];
+  if (request.url !== "/mcp" && !hooks.includes(request.url ?? "")) {
+    return reply(response, 404);
+  }
   if (request.method !== "POST") return reply(response, 405);
 
   const chunks: Buffer[] = [];
@@ -71,6 +94,10 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
     return reply(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
   }
   if (request.url === "/hook/claude") return reply(response, 200, onClaudeHook(message));
+  // /hook/claude/memory: the memory's hooks for Claude Code (claude-memory.mts).
+  if (request.url === "/hook/claude/memory") return reply(response, 200, await onClaudeMemoryHook(message));
+  // /hook/claude/changelog: what changed in the tools, for Claude Code (claude-changelog.mts).
+  if (request.url === "/hook/claude/changelog") return reply(response, 200, await onClaudeChangelogHook(message));
   if (typeof message?.method !== "string") {
     return reply(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
   }

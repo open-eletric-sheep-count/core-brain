@@ -12,6 +12,8 @@ An unknown mark is an error, never silently left in a prompt. A new CLI needs a 
 
   python3 scripts/host_files.py --host claude --target ~/.claude [--source OTHER/global] [--dry-run]
   python3 scripts/host_files.py --host opencode --show agents/ORACLE.md
+  python3 scripts/host_files.py --host claude --show agents/ORACLE.md --append ADDENDUM.md   (a layer's own rules
+                                                 glued after the file, with the same marks resolved for that CLI)
 """
 
 import argparse
@@ -78,11 +80,16 @@ def main():
     parser.add_argument("--source", default=GLOBAL, help="another folder with agents/ and helpers/")
     parser.add_argument("--target", help="the CLI's folder; only what changed is written")
     parser.add_argument("--show", help="print one file instead, e.g. agents/ORACLE.md")
+    parser.add_argument("--append", help="with --show: a file glued at the end, its marks resolved for the same CLI")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     files = host_files(args.host, args.source)
     if args.show:
         sys.stdout.buffer.write(files[args.show])
+        if args.append:
+            addendum = Path(args.append)
+            text = render(addendum.read_text(encoding="utf-8"), args.host, addendum.name)
+            sys.stdout.buffer.write(b"\n\n---\n\n" + text.encode())
         return
     target = Path(args.target or sheet(args.host)["home"]).expanduser()
     changed = [name for name, data in files.items() if not (target / name).is_file() or (target / name).read_bytes() != data]

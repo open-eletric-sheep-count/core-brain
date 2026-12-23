@@ -5,7 +5,9 @@
 //   { "injections": { "agents": {
 //       "ALL":    { "session.created": ["RULES.md"], "session.compacted": ["RULES.md"] },
 //       "ORACLE": { "session.created": ["/some/where/else.md"] } } } }
-// "ALL" reaches every agent; the other keys are agent names. A path is absolute, starts with ~/, or is
+// "ALL" reaches every agent; "MAIN" is the session the USER talks to (Claude Code gives it no agent name,
+// so this is how it gets the files OpenCode gives its default agent); the other keys are agent names.
+// A path is absolute, starts with ~/, or is
 // relative to that folder. A file comes once, "ALL" first. A resumed session already has its files.
 //
 // Claude Code cuts a hook's text that is too long, leaving only its beginning; then the agent is told which
@@ -29,6 +31,12 @@ export function eventOf(input: any): Event | null {
   if (input.hook_event_name !== "SessionStart") return null;
   if (input.source === "compact") return "session.compacted";
   return input.source === "startup" || input.source === "clear" ? "session.created" : null;
+}
+
+/** The configuration key of who is starting: its agent name, or "MAIN" for the USER's own session. */
+export function agentOf(input: any): string | undefined {
+  if (input.agent_type) return String(input.agent_type);
+  return input.hook_event_name === "SessionStart" ? "MAIN" : undefined;
 }
 
 export function filesFor(agents: Agents, event: Event, agent: string | undefined, folder: string): string[] {
@@ -57,7 +65,7 @@ function main(): void {
   if (!event) return;
   const folder = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
   const config = JSON.parse(readFileSync(join(folder, "context-inject.json"), "utf8"));
-  const additionalContext = textOf(filesFor(config.injections?.agents ?? {}, event, input.agent_type, folder));
+  const additionalContext = textOf(filesFor(config.injections?.agents ?? {}, event, agentOf(input), folder));
   if (!additionalContext) return;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext } }));
 }

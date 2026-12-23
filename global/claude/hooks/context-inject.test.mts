@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { eventOf, filesFor } from "./context-inject.mts";
+import { agentOf, eventOf, filesFor } from "./context-inject.mts";
 
 const folder = mkdtempSync(join(tmpdir(), "context-inject-"));
 writeFileSync(join(folder, "rules.md"), "RULES\n");
@@ -43,6 +43,17 @@ test("the hook answers with the files of the agent, a missing one left out", () 
   assert.deepEqual(run({ hook_event_name: "SubagentStart", agent_type: "TESTER" }),
     { hookEventName: "SubagentStart", additionalContext: "RULES" });
   assert.equal(run({ hook_event_name: "SessionStart", source: "compact" }), null);
+});
+
+test("the USER's own session is MAIN; a subagent without a name gets only ALL", () => {
+  assert.equal(agentOf({ hook_event_name: "SessionStart", source: "startup" }), "MAIN");
+  assert.equal(agentOf({ hook_event_name: "SessionStart", agent_type: "ORACLE" }), "ORACLE");
+  assert.equal(agentOf({ hook_event_name: "SubagentStart" }), undefined);
+  configure({ ALL: { "session.created": ["rules.md"] }, MAIN: { "session.created": ["oracle.md"] } });
+  assert.deepEqual(run({ hook_event_name: "SessionStart", source: "startup" }),
+    { hookEventName: "SessionStart", additionalContext: "RULES\n\nFOR ORACLE" });
+  assert.deepEqual(run({ hook_event_name: "SubagentStart", agent_type: "general-purpose" }),
+    { hookEventName: "SubagentStart", additionalContext: "RULES" });
 });
 
 test("too long for a hook: the agent is told what to read", () => {

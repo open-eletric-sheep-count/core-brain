@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseConfig, intervalSeconds, resolveCwd } from "./index.ts";
+import { configPathOf, parseConfig, intervalSeconds, resolveCwd } from "./index.ts";
 import type { CrontabConfig, Schedule } from "./index.ts";
 
 /** The config as the plugin reads it, or why there is none. */
@@ -34,7 +34,7 @@ function parseArgs(argv: string[]): { command: string; configPath: string } {
     else if (arg.startsWith("--config=")) config = arg.slice("--config=".length);
     else if (command === undefined) command = arg;
   }
-  return { command: command ?? "help", configPath: path.resolve(config ?? path.join(HERE, "config.json")) };
+  return { command: command ?? "help", configPath: path.resolve(config ?? configPathOf(HERE)) };
 }
 
 function paths(): { stateDir: string; stateFile: string; sessionsLog: string; serviceFile: string } {
@@ -137,9 +137,9 @@ export function helpText(configPath: string): string {
     "Where it is configured",
     `  ${loaded.file}`,
     "    — enabled, tickSeconds, schedulerPrefixes, sessionRetentionDays, schedules[] (id, type prompt|script,",
-    "    everySeconds or everyMinutes, enabled, title, prompt, agent, minIdleHours, onlyIf, command, cwd,",
-    "    timeoutSeconds).",
-    `    The plugin reads the config.json next to its index.ts (${path.join(HERE, "config.json")}).`,
+    "    cron or everySeconds or everyMinutes, recurring, client opencode|claude, enabled, title, prompt, agent,",
+    "    minIdleHours, onlyIf, command, cwd, timeoutSeconds).",
+    `    The file in force: CRONTAB_CONFIG, else the core-brain config's crontab.configFile, else ${path.join(HERE, "config.json")}.`,
     `  ${p.serviceFile} — URL and password of the OpenCode service (env: OPENCODE_SERVICE_FILE).`,
     "",
     "Where to look",

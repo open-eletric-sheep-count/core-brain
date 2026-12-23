@@ -49,6 +49,7 @@ import * as path from "node:path";
 
 import { InvalidConfigurationError, createEngine, isAgreedHit } from "./store.ts";
 import { appendMemoryCase, memoryCasePath } from "./memory-cases.ts";
+import { createRemoteEngine, serviceUrl } from "./remote-engine.ts";
 import type { CoreMemoryRequest, Engine, NamespaceTarget, RecallMode } from "./types.ts";
 
 // ---------------------------------------------------------------------------
@@ -1015,7 +1016,15 @@ export default {
     // call then answers with the same clear ERROR naming the rule (§6.4/§8).
     let engine: Engine | null = null;
     let engineError: string | null = null;
-    try {
+    // The memory lives in the core-brain service, loaded once for every CLI. The engine is loaded here only
+    // when this plugin was given its own store (`home`/`configPath`, as the tests do) or when
+    // CORE_BRAIN_ENGINE=local says so. Service down: memory is off and logged until it answers (fail open) —
+    // never a second engine of 1 GB in this process.
+    const ownStore = Boolean(ctx.options?.home || ctx.options?.configPath) || process.env.CORE_BRAIN_ENGINE === "local";
+    if (!ownStore) {
+      engine = await createRemoteEngine();
+      debugLog(`engine: core-brain service at ${serviceUrl()}`);
+    } else try {
       engine = createEngine({
         home: dataRoot,
         configPath: resolveOptionConfigPath(ctx),

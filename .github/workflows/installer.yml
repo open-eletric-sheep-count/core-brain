@@ -1,0 +1,62 @@
+name: Installer
+
+# Real macOS and Windows machines: the installer must bring the core-brain-mcp service up (launchd,
+# schtasks) and take it down again. Linux (systemd) runs too, as the reference.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "installer/**"
+      - "package.json"
+      - ".github/workflows/installer.yml"
+  workflow_dispatch:
+
+jobs:
+  install:
+    name: Install on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Installer tests
+        run: node --test tests/installer.test.mjs
+
+      - name: Install for OpenCode and Claude Code
+        shell: bash
+        run: node installer/bin.mjs install --yes --clients opencode,claude --main opencode
+
+      - name: Doctor sees the service up
+        shell: bash
+        run: |
+          for attempt in $(seq 1 20); do
+            if node installer/bin.mjs doctor; then exit 0; fi
+            echo "service not up yet (attempt $attempt)"; sleep 3
+          done
+          exit 1
+
+      - name: Service logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          ls -la ~/.config/core-brain || true
+          cat ~/.config/core-brain/*.log 2>/dev/null || true
+
+      - name: Uninstall takes the service down
+        shell: bash
+        run: |
+          node installer/bin.mjs uninstall
+          sleep 3
+          if curl --silent --max-time 3 http://127.0.0.1:7130/mcp > /dev/null; then
+            echo "the service still answers after uninstall"; exit 1
+          fi

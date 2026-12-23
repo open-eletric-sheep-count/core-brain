@@ -1,4 +1,5 @@
 {
+  "defaultClient": "opencode",
   "memoryMaxChars": 650,
   "dreams": false,
   "dreamEpisodesPerPass": 5,
@@ -33,9 +34,5 @@
     "global": true,
     "include": [],
     "exclude": []
-  },
-  "agentModelGuard": {
-    "enabled": true,
-    "engines": {}
   }
 }

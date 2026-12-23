@@ -2,7 +2,7 @@
 
 > Part of the **OESC OpenCode plugin suite** (hub: [`core-brain`](https://github.com/open-eletric-sheep-count/core-brain) — installs everything).
 
-**Supported host: OpenCode only (V2).**
+**Supported hosts: OpenCode (V2), and Claude Code through the core-brain service** (`core-brain/mcp/claude-changelog.mts`: http hooks on `UserPromptSubmit` and `PostToolUse`, and the two tools on its MCP endpoint).
 
 Tells every session, **once**, what changed in the tools and services it uses since it last looked.
 Each project ships one JSON feed; this plugin reads them all from

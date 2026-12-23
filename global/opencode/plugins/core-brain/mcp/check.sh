@@ -35,4 +35,8 @@ echo "core-brain Layer-A self-tests: transport + engine"
 node "$DIR/test/transport.selftest.mts" || status=1
 node "$DIR/test/engine.selftest.mjs" || status=1
 node "$DIR/test/http.selftest.mts" || status=1
+node --test "$DIR/test/memory-routes.selftest.mts" || status=1
+node --test "$DIR/test/claude-memory.selftest.mts" || status=1
+node --test "$DIR/test/claude-changelog.selftest.mts" || status=1
+node --test "$DIR/test/crontab-tools.selftest.mts" || status=1
 exit "$status"

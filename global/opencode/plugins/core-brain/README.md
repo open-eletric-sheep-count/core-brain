@@ -77,10 +77,11 @@ instead of being refused.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
+| `defaultClient` | string | `"opencode"` | The CLI that runs work which names none — today the `crontab` schedules without `client`: `opencode` or `claude`. |
+| `crontab` | object | absent | `{ "configFile": "<path>" }`: the install's own schedules file, which replaces the `crontab` plugin's and is the one the `crontab_*` tools edit. |
 | `memoriesPerContext` | number | `5` | How many memories the automatic block carries from each half (global, then the agent's own). `0` = no block. |
 | `memoryMaxChars` | number | `650` | Ceiling for one memory's text; a longer one is refused, never truncated. |
 | `injectionLog` | boolean | `false` | When true, every automatic injection appends what it carried — session, agent, and each memory with its scope (`global`/`agent`) and kind (`meta.type`) — to `<data root>/logs/injection.log`, and also records the sessions that received nothing and why (`not-opted-in`, `memoriesPerContext=0`, `recall-failed`, `no-match`, `unchanged`). Each header names what the block was searched by — `query="<first 100 chars, secrets redacted>"`, or `query=none note=cold-start` for a session's opening turn, which is chosen by ranking. The host fires the hook once per model step: the turn's block is recalled and logged once (`inject`), and each later step of the same turn writes one `carry ... note=same-turn` line. `CORE_BRAIN_INJECTION_LOG` overrides the file for one run, because an install rewrites `config.json` from the model. |
-| `agentModelGuard` | object | `{"enabled": true, "engines": {}}` | Not read by this plugin: the section of the OpenCode-only `agent-model-guard` plugin (launch limits per engine). See `plugins/agent-model-guard/README.md`. |
 | `scoreDecay` | object | absent | Which spaces lose the nightly point at the end of each dream (a memory at `0` is retired). `global` (boolean, default `true`) switches the shared space; `include` (agent names) makes ONLY those agents decay; `exclude` (agent names) makes every agent decay EXCEPT those. Filling both lists is invalid (see below). Absent key = every space decays, the behaviour before the key existed. Example — only the global space and ORACLE: `"scoreDecay": { "global": true, "include": ["ORACLE"] }`. |
 
 **Precedence** (first existing file wins):

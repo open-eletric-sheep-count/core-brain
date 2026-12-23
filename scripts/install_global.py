@@ -138,12 +138,6 @@ def merged_policy(path, host, source, agents):
     if len(names) != len(set(names)):
         raise ValueError("Memory policy contains duplicate agent identities")
     defaults = source / "plugins/core-brain/config.json"
-    # OpenCode only: the agent-model-guard section ships with no limits, and an existing one is the
-    # USER's own limits — never overwritten.
-    if host == "opencode" and defaults.is_file() and "agentModelGuard" not in policy:
-        section = read_object(defaults).get("agentModelGuard")
-        if isinstance(section, dict):
-            policy["agentModelGuard"] = copy.deepcopy(section)
     if host == "opencode" and defaults.is_file():
         for row in read_object(defaults).get("agents", []):
             if row["name"] not in names:
@@ -171,7 +165,7 @@ def copy_tree(source, destination, changes):
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
         if any(
-            part in {".git", "node_modules", "__pycache__"} for part in relative.parts
+            part in {".git", "node_modules", "__pycache__", ".venv"} for part in relative.parts
         ):
             continue
         if path.is_symlink():

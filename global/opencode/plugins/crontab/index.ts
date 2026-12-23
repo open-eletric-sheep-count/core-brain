@@ -30,6 +30,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { matchedBetween, parseCron } from "./cron.mts";
 
 /** The plugin's own folder: the default place a `script` schedule runs in. */
 const PLUGIN_DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -51,6 +52,12 @@ export interface Schedule {
   everySeconds?: number;
   /** Legacy interval in minutes; converted to seconds when `everySeconds` is absent. */
   everyMinutes?: number;
+  /** A 5-field cron in local time, as in Claude Code's CronCreate; used instead of an interval. */
+  cron?: string;
+  /** As in CronCreate: false = it fires once and is then removed from the config. Default true. */
+  recurring?: boolean;
+  /** Who runs a prompt: an OpenCode session or `claude -p` on this machine. Absent: `defaultClientOf()`. */
+  client?: "opencode" | "claude";
   /** The text handed to the new session; `{idleHours}` and `{timestamp}` are substituted. */
   prompt?: string;
   /** For `type: "script"`: the command line to run, through the shell, in `cwd`. */
@@ -105,6 +112,10 @@ export interface CrontabConfig {
 const CONFIG_FILE = "config.json";
 const STATE_DIR = path.join(os.homedir(), ".local", "state", "opencode", "crontab");
 const STATE_FILE = path.join(STATE_DIR, "state.json");
+/** The last run of each schedule, by id (ISO time). */
+export function readState(): Record<string, string> {
+  return (readJson(STATE_FILE) as Record<string, string> | null) ?? {};
+}
 /** One line per finished pass — the record that survives the session being deleted. */
 const SESSIONS_LOG = path.join(STATE_DIR, "sessions.log");
 /**
@@ -324,7 +335,7 @@ function validSchedule(value: unknown): value is Schedule {
   const intervalOk =
     (typeof row.everySeconds === "number" && Number.isFinite(row.everySeconds) && row.everySeconds > 0) ||
     (typeof row.everyMinutes === "number" && Number.isFinite(row.everyMinutes) && row.everyMinutes > 0);
-  if (!idOk || !intervalOk) return false;
+  if (!idOk || !(intervalOk || parseCron(row.cron) !== null)) return false;
   // Each kind answers for its own payload: a prompt must carry text, a script must carry a command.
   return kind === "script"
     ? typeof row.command === "string" && row.command.trim() !== ""
@@ -368,13 +379,16 @@ export function parseConfig(raw: unknown): CrontabConfig {
           id: row.id.trim(),
           type: kind,
           everySeconds: intervalSeconds(row as Schedule),
+          cron: typeof row.cron === "string" && parseCron(row.cron) ? row.cron.trim() : undefined,
+          recurring: row.recurring !== false,
+          client: row.client === "claude" || row.client === "opencode" ? row.client : undefined,
           prompt: typeof row.prompt === "string" ? row.prompt : undefined,
           command: typeof row.command === "string" ? row.command.trim() : undefined,
           cwd: typeof row.cwd === "string" && row.cwd.trim() !== "" ? row.cwd.trim() : undefined,
           timeoutSeconds:
             typeof row.timeoutSeconds === "number" && Number.isFinite(row.timeoutSeconds) && row.timeoutSeconds > 0
               ? row.timeoutSeconds
-              : 60,
+              : undefined,
           enabled: row.enabled === true,
           title: typeof row.title === "string" ? row.title : undefined,
           agent: typeof row.agent === "string" && row.agent.trim() !== "" ? row.agent.trim() : undefined,
@@ -414,9 +428,59 @@ export function dueSchedules(
   return (config.schedules ?? []).filter((schedule) => {
     if (schedule.enabled !== true) return false;
     const last = Date.parse(state[schedule.id] ?? "");
+    const cron = parseCron(schedule.cron);
+    if (cron) return !Number.isNaN(last) && matchedBetween(cron, last, now);
     if (Number.isNaN(last)) return true;
     return now - last >= intervalSeconds(schedule) * 1000;
   });
+}
+
+/**
+ * A cron schedule seen for the first time starts counting now: it waits for its next matching minute,
+ * as in CronCreate, instead of firing at once. Returns whether `state` changed.
+ */
+export function seedCronSchedules(config: CrontabConfig, state: Record<string, string>, now: number): boolean {
+  let changed = false;
+  for (const schedule of config.schedules ?? []) {
+    if (schedule.cron && state[schedule.id] === undefined) {
+      state[schedule.id] = new Date(now).toISOString();
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * The config file in force: `CRONTAB_CONFIG`, else the `crontab.configFile` of the core-brain config
+ * (an install points it at its own file, which then replaces the plugin's), else the plugin's own.
+ */
+export function configPathOf(pluginDir: string = PLUGIN_DIR): string {
+  if (process.env.CRONTAB_CONFIG) return process.env.CRONTAB_CONFIG;
+  const configured = (coreBrainConfig() as { crontab?: { configFile?: unknown } } | null)?.crontab?.configFile;
+  if (typeof configured === "string" && configured.trim() !== "") return resolveCwd(configured, pluginDir, os.homedir());
+  return path.join(pluginDir, CONFIG_FILE);
+}
+
+/** The core-brain config of this machine (`~/.config/core-brain/config.json`), or null. */
+function coreBrainConfig(): unknown {
+  const home = process.env.CORE_BRAIN_HOME || path.join(os.homedir(), ".config", "core-brain");
+  return readJson(path.join(home, "config.json"));
+}
+
+/** The client of a schedule that names none: the core-brain config's `defaultClient`, else OpenCode. */
+export function defaultClientOf(): "opencode" | "claude" {
+  return (coreBrainConfig() as { defaultClient?: unknown } | null)?.defaultClient === "claude" ? "claude" : "opencode";
+}
+
+/** A one-shot schedule (`recurring: false`) leaves the config once it has fired. */
+function removeOneShot(schedule: Schedule): void {
+  if (schedule.recurring !== false) return;
+  const file = configPathOf();
+  const doc = readJson(file) as { schedules?: Array<{ id?: string }> } | null;
+  if (!doc || !Array.isArray(doc.schedules)) return;
+  doc.schedules = doc.schedules.filter((row) => row?.id !== schedule.id);
+  writeJson(file, doc);
+  console.log(`${LOG} ${schedule.id}: one-shot, removed from ${file}`);
 }
 
 function readJson(file: string): unknown {
@@ -577,7 +641,7 @@ export async function reapFinished(config: CrontabConfig, now: number): Promise<
   return removed;
 }
 
-async function fire(schedule: Schedule, config: CrontabConfig, state: Record<string, string>): Promise<boolean> {
+export async function fire(schedule: Schedule, config: CrontabConfig, state: Record<string, string>): Promise<boolean> {
   if (schedule.type === "script") {
     return runScript(schedule, state);
   }
@@ -590,14 +654,16 @@ async function fire(schedule: Schedule, config: CrontabConfig, state: Record<str
     return false;
   };
   const credentials = serviceCredentials();
-  if (!credentials) return skip("OpenCode has no service address");
+  const forClaude = (schedule.client ?? defaultClientOf()) === "claude";
+  if (!credentials && !forClaude) return skip("OpenCode has no service address");
   const date = new Date(now);
   const timestamp = formatTimestamp(date);
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
-  const sessions = await listSessions(credentials.url, credentials.auth);
-  if (sessions === null) return skip("OpenCode is not running");
+  const sessions = credentials ? await listSessions(credentials.url, credentials.auth) : null;
+  if (sessions === null && !forClaude) return skip("OpenCode is not running");
   const claude = claudeActivity(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude"));
-  const idle = Math.max(0, Math.min(idleHours(sessions, now, prefixes), (now - claude) / 3_600_000));
+  const openCodeIdle = sessions ? idleHours(sessions, now, prefixes) : Number.POSITIVE_INFINITY;
+  const idle = Math.max(0, Math.min(openCodeIdle, claude > 0 ? (now - claude) / 3_600_000 : openCodeIdle));
 
   // A gated pass creates NO session: the agent would only answer "too early", and that session would
   // sit in the USER's list for nothing. The attempt is still recorded, so the gate is re-evaluated on
@@ -610,23 +676,81 @@ async function fire(schedule: Schedule, config: CrontabConfig, state: Record<str
     if (asked.status === 1) return skip(asked.stdout.trim() || "onlyIf said no");
   }
 
-  const text = fillPrompt(schedule.prompt, { idleHours: idle, timestamp });
+  const text = fillPrompt(schedule.prompt, { idleHours: Number.isFinite(idle) ? idle : 0, timestamp });
+  if (forClaude) return runClaude(schedule, text, state);
 
   const title = titleFor(schedule, date);
-  const sessionID = await createSession(credentials.url, credentials.auth, title, schedule.agent);
+  const sessionID = await createSession(credentials!.url, credentials!.auth, title, schedule.agent);
   if (!sessionID) {
     console.warn(`${LOG} ${schedule.id}: the session could not be created`);
     return false;
   }
-  const sent = await sendPrompt(credentials.url, credentials.auth, sessionID, text);
+  const sent = await sendPrompt(credentials!.url, credentials!.auth, sessionID, text);
   if (!sent) {
     console.warn(`${LOG} ${schedule.id}: the prompt did not go through (session ${sessionID})`);
     return false;
   }
   state[schedule.id] = new Date().toISOString();
   writeJson(STATE_FILE, state);
+  removeOneShot(schedule);
   console.log(`${LOG} ${schedule.id}: fired into ${title} (${sessionID}), idle ${idle.toFixed(1)} h`);
   return true;
+}
+
+/** A Claude Code pass may think for long; a script's 60 s would cut it. */
+const CLAUDE_TIMEOUT_SECONDS = 3600;
+
+/**
+ * Runs a prompt with `claude -p` on this machine (`client: "claude"`), in `cwd` (default: the home),
+ * as `agent` when one is given. Its exit is written to `sessions.log`, like an OpenCode pass.
+ */
+async function runClaude(schedule: Schedule, text: string, state: Record<string, string>): Promise<boolean> {
+  if (running.has(schedule.id)) {
+    console.log(`${LOG} ${schedule.id}: still running — this run is skipped`);
+    return false;
+  }
+  running.add(schedule.id);
+  const startedAt = Date.now();
+  const timeout = schedule.timeoutSeconds ?? CLAUDE_TIMEOUT_SECONDS;
+  const args = ["-p", text, ...(schedule.agent ? ["--agent", schedule.agent] : [])];
+  state[schedule.id] = new Date(startedAt).toISOString();
+  writeJson(STATE_FILE, state);
+  try {
+    const code = await new Promise<number | null>((resolve) => {
+      const child = spawn(process.env.CRONTAB_CLAUDE_BIN || "claude", args, {
+        cwd: resolveCwd(schedule.cwd ?? "~", PLUGIN_DIR, os.homedir()),
+        env: process.env,
+        stdio: "ignore",
+      });
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // a child that cannot be killed is reported by the exit path
+        }
+        resolve(124);
+      }, timeout * 1000);
+      child.on("exit", (exit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      });
+      child.on("error", () => {
+        clearTimeout(timer);
+        resolve(127);
+      });
+    });
+    const took = ((Date.now() - startedAt) / 1000).toFixed(1);
+    appendLog(`${new Date().toISOString()} ${schedule.id} claude exit=${code} took=${took}s`);
+    if (code !== 0) {
+      console.warn(`${LOG} ${schedule.id}: claude exited ${code} in ${took}s`);
+      return false;
+    }
+    removeOneShot(schedule);
+    console.log(`${LOG} ${schedule.id}: claude ok in ${took}s`);
+    return true;
+  } finally {
+    running.delete(schedule.id);
+  }
 }
 
 /**
@@ -732,6 +856,7 @@ export async function dispatch(
   now: number,
 ): Promise<string[]> {
   const fired: string[] = [];
+  seedCronSchedules(config, state, now);
   for (const schedule of dueSchedules(config, state, now)) {
     if (await fire(schedule, config, state)) fired.push(schedule.id);
   }
@@ -743,8 +868,7 @@ export async function dispatch(
  * closed; OpenCode's own timer stays quiet meanwhile and takes over when the service is not there.
  */
 export function startClock(keeper: "service" | "opencode"): ReturnType<typeof setInterval> {
-  const configPath = path.join(PLUGIN_DIR, CONFIG_FILE);
-  const initial = parseConfig(readJson(configPath));
+  const initial = parseConfig(readJson(configPathOf()));
   const inFlight = new Set<string>();
 
   if (!initial.enabled) {
@@ -764,7 +888,7 @@ export function startClock(keeper: "service" | "opencode"): ReturnType<typeof se
   const tick = (): void => {
     if (keeper === "service") stamp();
     else if (serviceKeepsClock(readJson(CLOCK_FILE), Date.now())) return;
-    const config = parseConfig(readJson(configPath));
+    const config = parseConfig(readJson(configPathOf()));
     // Reaping runs even when the scheduler is off: the sessions it created are its leftovers, and
     // the log line is the only record left once they are gone.
     if (Date.now() - lastReap >= 60_000) {
@@ -773,6 +897,7 @@ export function startClock(keeper: "service" | "opencode"): ReturnType<typeof se
     }
     if (!config.enabled) return;
     const state = (readJson(STATE_FILE) as Record<string, string> | null) ?? {};
+    if (seedCronSchedules(config, state, Date.now())) writeJson(STATE_FILE, state);
     for (const schedule of dueSchedules(config, state, Date.now())) {
       if (inFlight.has(schedule.id)) continue;
       inFlight.add(schedule.id);

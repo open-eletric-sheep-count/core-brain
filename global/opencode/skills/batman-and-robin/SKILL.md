@@ -59,9 +59,9 @@ No ARCHITECT is involved. No judge is loaded. Batman does the thinking — and n
 #### Task-type branches (pick one, then follow it)
 
 **A. RESEARCH task** — the request IS to research/verify/summarize a subject (e.g. "is there a release date for X?"):
-1. Follow the ORACLE telescope routing: qualify the subject with **at most one** question (wait), then delegate to SECRETARY — *"load the `telescope` skill and execute it with subject: <fully qualified subject>; report language: <USER's request language>"*.
-2. Relay SECRETARY's final stub (summary + pointer) verbatim. If BLOCKED → resolve with the USER and re-delegate.
-3. Batman does NOT do raw web research in the main session; no unbounded searching/fetching.
+1. Qualify the subject with **at most one** question (wait), then research it with bounded searches and fetches.
+2. Answer with a digest: the finding, the 3-5 lines that matter and the source URLs — never a raw dump.
+3. No unbounded searching/fetching in the main session.
 
 **B. BUILD task** — the request is to create/modify code, files, config, or deliver an artifact:
 1. Confirm the exact current state (bounded, see Research budget).
@@ -76,7 +76,7 @@ No ARCHITECT is involved. No judge is loaded. Batman does the thinking — and n
 
 - **Batman's own hands: max 2 web searches + 3 fetches per research question.** Robin: only the exact queries/URLs in the RESEARCH brief; facts only.
 - **Stop condition:** the answer is supported by **2 independent sources** → converge and move on. Do not keep collecting "to be safe".
-- **Never dump large raw payloads into the main session** (full API JSON, huge HTML): consume summaries only (jq/grep/slices) or delegate collection to Robin/SECRETARY and keep the summary.
+- **Never dump large raw payloads into the main session** (full API JSON, huge HTML): consume summaries only (jq/grep/slices) or delegate collection to Robin and keep the summary.
 - **Budget exhausted without convergence → STOP.** Report the partial findings + pointer, or re-plan (new brief / telescope). More digging is NOT the continuation — it is inventing art in disguise.
 
 ### Step 3 — PLAN (Batman writes the CONTRACT brief)

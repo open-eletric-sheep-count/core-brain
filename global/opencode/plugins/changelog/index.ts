@@ -1,4 +1,4 @@
-// changelog — OpenCode V2 plugin (OpenCode only).
+// changelog — OpenCode V2 plugin. Claude Code runs it through the core-brain service (core-brain/mcp/claude-changelog.mts).
 //
 // Tells every session, once, what changed in the tools and services it uses since it last looked.
 // Each project drops ONE JSON feed in `~/.config/opencode/changelogs.d/<source>.changelog-feed.json` (core-brain,

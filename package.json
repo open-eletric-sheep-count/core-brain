@@ -1,0 +1,31 @@
+{
+  "name": "@oesc/core-brain",
+  "version": "1.0.0",
+  "description": "Memory, agents, skills and plugins for OpenCode, Codex and Claude Code: one installer for Linux, macOS and Windows.",
+  "type": "module",
+  "bin": {
+    "core-brain": "installer/bin.mjs"
+  },
+  "files": [
+    "installer/",
+    "global/",
+    "LICENSE",
+    "README.md",
+    "INSTALATION.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test:installer": "node --test tests/installer.test.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/open-eletric-sheep-count/core-brain.git"
+  }
+}

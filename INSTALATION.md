@@ -1,5 +1,9 @@
 # Installation: OpenCode V2, Codex and other CLIs
 
+**The short way:** with Node.js 24+, run `npx @oesc/core-brain install` on Linux, macOS or Windows — it
+asks for the clients and the main one, installs, starts the service and ends with `doctor`. See
+[README.md](README.md#getting-started). This manual describes the older installers, which still work.
+
 Run these commands from the repository root.
 For guided installation, give an agent the prompt in [README.md](README.md#getting-started).
 
@@ -76,8 +80,6 @@ choose other identities with repeated `--agent NAME` options. Existing identity
 permissions are retained. File injection follows the original per-agent
 configuration in `plugins/context-inject/config.json`; relative paths resolve
 from that plugin directory. Install only references that exist on the target.
-The included launch-ledger HOWTO describes a separate integration, whose backend
-is not supplied by the memory or injector plugin.
 
 Restart OpenCode V2, run `opencode plugin list` (or the verified V2 executable),
 and open a new session. Verify the configured file injection, a controlled
@@ -175,38 +177,7 @@ with the model of its `agent` (or the app's default), so OpenCode and that model
   job (type, interval, agent or command, enabled) read from that `config.json`; `… status` prints each
   job's last run and its last `sessions.log` line. Both are read-only.
 
-### 3.3 The launch guard (optional) — `agent-model-guard`, OpenCode only
-
-`plugins/agent-model-guard` limits subagent launches **per engine** (the provider the child runs on):
-how deep a launch chain may go (`maxDepth`) and how many children one session may have alive on that
-engine at once (`maxChildren`). It exists only for OpenCode — there is no Codex adapter.
-
-The installer adds this section to `~/.config/core-brain/config.json` when it is missing, with **no
-limits**, so a fresh install changes nothing:
-
-```jsonc
-"agentModelGuard": { "enabled": true, "engines": {} }
-```
-
-To limit an engine, edit the section — the installer never overwrites it:
-
-```jsonc
-"agentModelGuard": {
-  "enabled": true,
-  "engines": {
-    "SGLang": { "maxDepth": 1, "maxChildren": 1 },
-    "opencode-go": { "maxDepth": 1, "maxChildren": 2 }
-  }
-}
-```
-
-The counts come from the local OpenCode service (`~/.local/state/opencode/service.json`, 127.0.0.1
-only); without it the launch passes. Do not register the plugin in `opencode.json`. Details, the
-refusal messages and the launch ledger (`launch-ledger.sh`): `global/opencode/plugins/agent-model-guard/README.md`.
-To see the limits in force (read from the same section, read-only):
-`node ~/.config/opencode/plugins/agent-model-guard/guard.mts help`.
-
-### 3.4 What changed, told to the agents — `changelog`, OpenCode only
+### 3.3 What changed, told to the agents — `changelog`, OpenCode and Claude Code
 
 `plugins/changelog` reads every JSON feed in `~/.config/opencode/changelogs.d/` and tells each session,
 once, the entries it has not seen (as a message in the transcript), and the new name when a call still
@@ -331,7 +302,9 @@ proof that the model, hooks or the running session's tool catalog are working.
 own name for something, the text carries a mark (`{{home}}`, `{{tool:question}}`), and lines for some CLIs
 only sit between `<!-- only: claude -->` and `<!-- end -->`. `global/hosts/<cli>.json` is the sheet that
 answers the marks, and `scripts/host_files.py` writes each CLI's files. A mark without an answer stops the
-installation. Edit the neutral copy, never an installed file. Codex still has its own copy
+installation. Edit the neutral copy, never an installed file. A layer installed on top (taulukko) can glue its
+own rules after one of them, with the same marks resolved:
+`python3 scripts/host_files.py --host claude --show agents/ORACLE.md --append ADDENDUM.md`. Codex still has its own copy
 (`global/codex/rules`, `global/codex/helpers`) and does not use the sheets yet.
 
 The complete `bash install.sh --host opencode` and `--host codex` commands
@@ -453,11 +426,21 @@ It can be repeated: only what changed is written, and other agents, MCP servers 
 - **Clock.** The service also keeps the clock of the `crontab` plugin ([section 3.2](#32-the-scheduler-optional--dreams-while-the-machine-rests)).
 - **File injection.** `~/.claude/context-inject.json` lists the files put in front of each agent, in the same
   format as the OpenCode plugin ([section 4.5](#45-injector-configurations-and-path-resolution)): `ALL` for
-  everyone, or an agent's name; `session.created` (a new session, `/clear`, a subagent) and
+  everyone, `MAIN` for the session the USER talks to (Claude Code gives it no agent name; this is how it gets
+  what OpenCode gives its default agent), or an agent's name — a subagent without a name gets `ALL` only;
+  `session.created` (a new session, `/clear`, a subagent) and
   `session.compacted`. Paths are absolute, start with `~/`, or are relative to `~/.claude`. It is installed
   empty and never overwritten; a change counts from the next session. Claude Code cuts long hook texts, so
   above 9,500 characters in total the agent gets the list of files to read instead.
-- **Not there yet:** the automatic memory and dreams.
+- **Memory.** The service holds the memory engine, loaded once for every CLI, and serves `core_memory` as one
+  more tool. Five hooks of type `http` (to `/hook/claude/memory`) give Claude Code what the OpenCode plugin
+  gives OpenCode — the plugin itself runs behind them: the memory block at the start of a session or a
+  subagent and again after a compaction, learning from the prompts and from what a compaction discards, and
+  the caller written into `core_memory`'s input (PreToolUse), so the model cannot use another agent's memory.
+  Who calls: the session the USER talks to is `ORACLE` (`CORE_BRAIN_CLAUDE_MAIN_AGENT` changes it); a
+  subagent with an agent file in `~/.claude/agents` is that agent; any other subagent (general-purpose,
+  Explore, …) stores in `global`. Service down: the hooks answer nothing and the session goes on.
+- **Not there yet:** dreams (they still run in OpenCode).
 
 Open a new session to see them: `/agents` lists the agents and `/mcp` the server.
 

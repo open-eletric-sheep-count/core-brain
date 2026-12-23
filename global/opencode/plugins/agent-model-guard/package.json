@@ -1,8 +1,0 @@
-{
-  "name": "opencode-agent-model-guard",
-  "version": "0.1.0",
-  "description": "Per-engine subagent launch limits (depth and children alive), counted from the OpenCode service. No limits unless configured.",
-  "license": "MIT",
-  "type": "module",
-  "main": "./index.ts"
-}

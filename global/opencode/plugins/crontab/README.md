@@ -8,6 +8,24 @@ It exists on its own so the mechanism can be tested without memory, dreams or an
 attached (USER, 2026-11-18), and — since 2026-12-12 — so **no other plugin carries its own timer**: a
 plugin that needs something done on a rhythm declares a schedule here. One timer, many users.
 
+## Like Claude Code's CronCreate, but kept
+
+A schedule may say **when** with `cron` (5 fields, local time, the expression of Claude Code's
+`CronCreate`) instead of an interval, and `recurring: false` makes it run once and leave the config. A new
+cron schedule waits for its next matching minute. `client: "claude"` runs the prompt with
+`claude -p <prompt> [--agent A]` in `cwd` (default: the home; timeout 3600 s) instead of an OpenCode
+session; its exit goes to `sessions.log`. Unlike CronCreate, a schedule survives every session and
+restart, never expires, and runs on this machine.
+
+**Tools** (served by the core-brain service, so OpenCode and Claude Code both have them):
+`crontab_create { cron, prompt, recurring?, client?, agent?, … }`, `crontab_list`, `crontab_update { id, … }`,
+`crontab_delete { id }`, `crontab_run { id }`, `crontab_help` — `mcp/crontab-tools.mts`.
+
+**Which file.** This plugin ships with no schedules. An install keeps its own file and points the core-brain
+config at it: `"crontab": { "configFile": "<path>" }` in `~/.config/core-brain/config.json` (or
+`CRONTAB_CONFIG`). That file then replaces the plugin's `config.json`, and it is the one the tools edit;
+without it the tools only read, since the plugin's own file is overwritten by the next install.
+
 ## Who keeps the clock
 
 The **core-brain service** (`core-brain-mcp`, always on) whenever it runs, so the clock ticks with every CLI
