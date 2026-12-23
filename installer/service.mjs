@@ -50,17 +50,17 @@ export function serviceFor(platform, home) {
   }
   if (platform === "darwin") {
     const plist = path.join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
-    const domain = `gui/${process.getuid()}`;
+    const domain = () => `gui/${process.getuid()}`;
     return {
       kind: "launchd",
       file: plist,
       content: launchdPlist,
       start() {
-        try { run("launchctl", ["bootout", `${domain}/${LABEL}`]); } catch { /* not loaded */ }
-        run("launchctl", ["bootstrap", domain, plist]);
+        try { run("launchctl", ["bootout", `${domain()}/${LABEL}`]); } catch { /* not loaded */ }
+        run("launchctl", ["bootstrap", domain(), plist]);
       },
       remove() {
-        try { run("launchctl", ["bootout", `${domain}/${LABEL}`]); } catch { /* not loaded */ }
+        try { run("launchctl", ["bootout", `${domain()}/${LABEL}`]); } catch { /* not loaded */ }
         rmSync(plist, { force: true });
       },
     };

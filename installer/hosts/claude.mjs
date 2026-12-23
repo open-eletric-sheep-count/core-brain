@@ -5,7 +5,7 @@ import { hostFiles } from "../agents.mjs";
 import { encodeJson, readJsonObject } from "../files.mjs";
 
 const OUR_HOOK_URL = /^http:\/\/127\.0\.0\.1:\d+\/hook\/claude(\/memory|\/changelog)?$/;
-const OUR_INJECT = /core-brain\/context-inject\.mts/;
+const OUR_INJECT = /core-brain[\\/]context-inject\.mts/;
 
 function ours(hook) {
   return OUR_HOOK_URL.test(hook.url ?? "") || OUR_INJECT.test(hook.command ?? "");
