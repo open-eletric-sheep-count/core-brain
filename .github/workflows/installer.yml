@@ -4,8 +4,6 @@ name: Installer
 # schtasks) and take it down again. Linux (systemd) runs too, as the reference.
 on:
   push:
-    branches:
-      - main
     paths:
       - "installer/**"
       - "package.json"
