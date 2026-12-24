@@ -92,9 +92,9 @@ test("the service starts the core-brain server the way Linux and macOS start a u
   const linux = serviceFor("linux", "/home/u");
   const mac = serviceFor("darwin", "/Users/u");
 
-  assert.equal(linux.file, "/home/u/.config/systemd/user/core-brain-mcp.service");
+  assert.equal(linux.file, path.join("/home/u", ".config", "systemd", "user", "core-brain-mcp.service"));
   assert.match(linux.content(settings), /ExecStart="\/usr\/bin\/node" "\/opt\/plugins\/core-brain\/mcp\/http\.mts"/);
-  assert.equal(mac.file, "/Users/u/Library/LaunchAgents/org.oesc.core-brain-mcp.plist");
+  assert.equal(mac.file, path.join("/Users/u", "Library", "LaunchAgents", "org.oesc.core-brain-mcp.plist"));
   assert.match(mac.content(settings), /<key>KeepAlive<\/key><true\/>/);
   assert.equal(serviceFor("win32", "C:\\Users\\u").kind, "schtasks");
 });
