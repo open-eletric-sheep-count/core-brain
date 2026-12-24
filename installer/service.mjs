@@ -78,6 +78,12 @@ export function serviceFor(platform, home) {
       },
       remove() {
         try { run("schtasks", ["/End", "/TN", NAME]); } catch { /* not running */ }
+        // /End stops only the task's cmd.exe: the node it started keeps serving (Windows runner, 2026-12-24).
+        const server = "*core-brain*mcp*http.mts*";
+        try {
+          run("powershell", ["-NoProfile", "-Command",
+            `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '${server}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`]);
+        } catch { /* nothing left running */ }
         try { run("schtasks", ["/Delete", "/F", "/TN", NAME]); } catch { /* not there */ }
       },
     };
