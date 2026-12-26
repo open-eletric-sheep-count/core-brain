@@ -18,8 +18,9 @@ interface Settings {
   policies: AgentPolicy[];
   fallback: AgentPolicy;
   memoriesPerContext: number;
+  compactionLearnings: boolean;
+  promptLearnings: boolean;
   memoryTestSet: string | null;
-  injectionLog: boolean;
 }
 
 const REFRESH_MS = 60_000;
@@ -45,8 +46,9 @@ const UNKNOWN: Settings = {
   policies: [],
   fallback: { name: "", private: true, hasGlobalAccess: false, inject: false },
   memoriesPerContext: 0,
+  compactionLearnings: false,
+  promptLearnings: false,
   memoryTestSet: null,
-  injectionLog: false,
 };
 
 export function serviceUrl(): string {
@@ -108,7 +110,8 @@ export async function createRemoteEngine(base: string = serviceUrl(), log: (line
       current().policies.find((policy) => policy.name === agentName) ?? { ...current().fallback, name: agentName },
     policies: () => current().policies,
     memoriesPerContext: () => current().memoriesPerContext,
+    compactionLearnings: () => current().compactionLearnings === true,
+    promptLearnings: () => current().promptLearnings === true,
     memoryTestSet: () => current().memoryTestSet,
-    injectionLog: () => current().injectionLog,
   };
 }

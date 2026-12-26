@@ -2,7 +2,7 @@
 
 **The short way:** with Node.js 24+, run `npx @oesc/core-brain install` on Linux, macOS or Windows — it
 asks for the clients and the main one, installs, starts the service and ends with `doctor`. See
-[README.md](README.md#getting-started). This manual describes the older installers, which still work.
+[README.md](README.md#getting-started). This manual describes what it installs, where, and how to check it.
 
 Run these commands from the repository root.
 For guided installation, give an agent the prompt in [README.md](README.md#getting-started).
@@ -49,7 +49,7 @@ caches it under `<memory-home>/models/` (`~/.config/core-brain/models/` unless
 ```bash
 git clone https://github.com/open-eletric-sheep-count/core-brain.git
 cd core-brain
-bash install.sh --help
+node installer/bin.mjs --help   # the same as npx @oesc/core-brain, from the checkout
 ```
 
 If a checkout already exists, inspect its branch and local changes and reuse it.
@@ -58,12 +58,12 @@ Do not discard changes to obtain a fresh copy.
 ## 3. For OpenCode V2
 
 ```bash
-bash install.sh --host opencode --dry-run
-bash install.sh --host opencode --install-runtime
+npx @oesc/core-brain install --clients opencode --dry-run
+npx @oesc/core-brain install --clients opencode
 ```
 
 The default destination is `~/.config/opencode`, the source is `global/opencode`. V2 discovers plugin packages
-under `plugins/` and skills under `skills/`. Do not register the same package
+under `plugins/`; the skills come from the skill hub (`skills_search`, `skills_load`). Do not register the same package
 again through an additional `plugins` configuration entry.
 
 Agents come from `global/agents/`, the one copy every CLI shares, and are installed in
@@ -84,13 +84,6 @@ from that plugin directory. Install only references that exist on the target.
 Restart OpenCode V2, run `opencode plugin list` (or the verified V2 executable),
 and open a new session. Verify the configured file injection, a controlled
 memory store/recall, and reinjection after an actual compaction.
-
-The backward-compatible global entry point accepts either host:
-
-```bash
-bash global/opencode/install-global.sh
-bash global/opencode/install-global.sh --host codex
-```
 
 ### 3.1 Required Administration MCP
 
@@ -198,29 +191,24 @@ Feed format, options and the log: `global/opencode/plugins/changelog/README.md`.
 The complete Codex installation includes the A New Brain Storm methodology:
 its adapted skill and scripts, helper, four persona prompts and ORACLE prompt.
 
-The suite includes the native file injector. To add only that component to an
-existing Codex installation, run `bash install.sh --host codex --context-inject-only`
-(preview with `--dry-run`). This leaves MCP configuration, memory and skills
-untouched. It loads the existing `${CODEX_HOME:-~/.codex}/roles/ORACLE.md` on
-root startup and after compaction. The complete suite installs the project's
-ORACLE and role library; injector-only mode keeps existing roles unchanged, so
-provide that file separately when using it on a fresh profile.
-Existing customized file lists are retained. See the
+The suite includes the native file injector. See the
 [context-inject Codex manual](global/codex/adapters/context-inject/README.md)
 for event mappings, per-agent selection and native lifecycle limitations.
 
-On Linux or macOS:
-
 ```bash
-bash install.sh --host codex --dry-run
-bash install.sh --host codex --install-runtime
+npx @oesc/core-brain install --clients codex --dry-run
+npx @oesc/core-brain install --clients codex
 ```
 
-The installer copies `global/codex/adapters/core-brain` into
-`${CODEX_HOME:-~/.codex}/adapters/core-brain`, copies the three memory skills
-and Brain Storm workflow into `~/.agents/skills`, merges only the `core-brain` MCP section in
-`config.toml`, and merges memory and context-injection handlers in `hooks.json`
-(`SessionStart`, `UserPromptSubmit` and `SubagentStart`).
+Codex keeps no copy of the memory engine: the `core-brain-mcp` service runs it for every client, so
+Codex, Claude Code and OpenCode share one store (`memory.db`). The installer merges only the
+`core-brain` MCP section in `config.toml` (`url = "http://127.0.0.1:<port>/mcp/codex"`: `core_memory`
+and the skill tools), copies the skills of `global/skills` into `~/.config/core-brain/skills` (the
+folder the skill hub reads), copies `global/codex/hooks/core-brain-hook.mjs` into
+`${CODEX_HOME:-~/.codex}/hooks/core-brain/`, and merges memory and context-injection handlers in
+`hooks.json` (`SessionStart`, `UserPromptSubmit` and `SubagentStart`). The memory hook only posts its
+input to `http://127.0.0.1:<port>/hook/codex/memory`; with the service down it answers empty and Codex
+goes on.
 Other MCPs, hooks, settings and memory identities are preserved. Existing
 `codex` permissions are retained and its `inject` flag is enabled. All Codex
 roles use this fixed identity; there is no per-role private isolation.
@@ -229,51 +217,6 @@ The full suite also maps `global/codex/rules/*.md` to `CODEX_HOME/roles/` and
 copies `global/codex/helpers/` to `CODEX_HOME/helpers/`. Your project-edited
 ORACLE is the installation source. Changed existing installed files receive
 the normal backups.
-
-`runtime-config.json` in the installed adapter contains the selected memory,
-runtime and model paths. `launch.mjs` supplies these same values to both the MCP
-and hooks, then starts the unchanged original adapter entry point. Installation
-does not rely on an MCP environment table configuring independent hook processes.
-
-On native Windows, the Python entry point works without Bash for the file and
-configuration installation:
-
-```powershell
-python scripts/install_global.py --host codex --dry-run
-python scripts/install_global.py --host codex
-```
-
-Resolve a real Python 3.11+ executable if `python` is a Windows Store alias. Use
-a matching native Windows Node/runtime/model installation. Provisioning with
-`--install-runtime` requires Bash and npm; the Windows-with-WSL arrangement below
-is also supported and is the arrangement exercised on the source machine.
-
-### 4.2 Windows Codex with a WSL runtime
-
-Run the installer **inside the selected WSL distribution as the selected user**.
-Point it to the Windows Codex configuration and Windows user skills directories.
-For example, customize every user and profile path in this example:
-
-```bash
-cd /mnt/s/core-brain
-bash install.sh --host codex \
-  --target /mnt/c/Users/YOUR_WINDOWS_USER/.codex \
-  --skills-dir /mnt/c/Users/YOUR_WINDOWS_USER/.agents/skills \
-  --memory-home /home/YOUR_LINUX_USER/.config/core-brain \
-  --wsl-distro Ubuntu --wsl-user YOUR_LINUX_USER \
-  --install-runtime
-```
-
-Add `--dry-run` to preview first. The installer registers `wsl.exe` with separate
-arguments, the detected Linux Node executable, explicit Linux environment values
-and the installed adapter path as visible from WSL. The adapter may execute from
-the Windows-mounted directory; a second WSL copy is not required. MCP and hooks
-share the chosen existing Linux memory home. Another WSL distro, Linux user or
-Windows profile requires adjusted paths and access.
-
-Checkout locations vary by machine; `S:\core-brain` is only a source-machine
-example, not an installer default. A WSL Codex client itself uses the normal
-Linux installation without `--wsl-distro`.
 
 ### 4.3 Activate and verify
 
@@ -301,19 +244,19 @@ proof that the model, hooks or the running session's tool catalog are working.
 **One copy, one sheet per CLI.** `global/agents/` and `global/helpers/` are neutral: where a CLI has its
 own name for something, the text carries a mark (`{{home}}`, `{{tool:question}}`), and lines for some CLIs
 only sit between `<!-- only: claude -->` and `<!-- end -->`. `global/hosts/<cli>.json` is the sheet that
-answers the marks, and `scripts/host_files.py` writes each CLI's files. A mark without an answer stops the
+answers the marks, and `installer/agents.mjs` writes each CLI's files. A mark without an answer stops the
 installation. Edit the neutral copy, never an installed file. A layer installed on top (taulukko) can glue its
 own rules after one of them, with the same marks resolved:
-`python3 scripts/host_files.py --host claude --show agents/ORACLE.md --append ADDENDUM.md`. Codex still has its own copy
+`node installer/host-files.mjs --host claude --show agents/ORACLE.md --append ADDENDUM.md`. Codex still has its own copy
 (`global/codex/rules`, `global/codex/helpers`) and does not use the sheets yet.
 
-The complete `bash install.sh --host opencode` and `--host codex` commands
+`npx @oesc/core-brain install`
 install the corresponding helpers automatically. To copy only the helper files
 without changing MCPs, memory or hooks, review existing files, then use:
 
 ```bash
 # OpenCode
-python3 scripts/host_files.py --host opencode   # agents and helpers; --dry-run only counts
+node installer/host-files.mjs --host opencode   # agents and helpers; --dry-run only counts
 
 # Codex: the same directory must be the home used by the Codex process
 codex_target="${CODEX_HOME:-$HOME/.codex}"
@@ -322,9 +265,7 @@ cp -R global/codex/helpers/. "$codex_target/helpers/"
 ```
 
 These manual copy commands replace same-named helper files. Use the full
-installer when its automatic backups are desired. In Windows-with-WSL, use the
-Windows profile's `/mnt/c/.../.codex/helpers` destination when the Codex client
-runs on Windows; plain `$HOME/.codex` inside WSL belongs to the Linux profile.
+installer when its checks are desired.
 
 Helpers are Markdown procedures read on demand. Role Markdown files are prompt
 references; copying them does not register native Codex agent types or executable
@@ -446,23 +387,12 @@ Open a new session to see them: `/agents` lists the agents and `/mcp` the server
 
 ## 5. Options, runtime, updates and rollback
 
-| Option                   | Meaning                                                                                 |
-| ------------------------ | --------------------------------------------------------------------------------------- |
-| `--host opencode\|codex` | Select installation; default `opencode` for existing callers                            |
-| `-d, --target PATH`      | Host configuration directory                                                            |
-| `-s, --source PATH`      | Override that host's source tree; retains the legacy overlay interface                  |
-| `--memory-home PATH`     | Live memory policy and records; defaults to `CORE_BRAIN_HOME` or `~/.config/core-brain` |
-| `--skills-dir PATH`      | Codex user skill directory; default `~/.agents/skills`                                  |
-| `--agent NAME`           | OpenCode automatic-memory identity; repeatable; default `ORACLE`                        |
-| `--node PATH`            | Node executable for Codex; default resolved from `PATH`                                 |
-| `--runtime-dir PATH`     | Runtime location; environment override or `<memory-home>/runtime`                       |
-| `--models-dir PATH`      | Model cache location; environment override or `<memory-home>/models`                    |
-| `--install-runtime`      | Run the original pinned npm runtime provisioning script                                 |
-| `--dry-run`              | Validate and report the plan without installing files or runtime packages               |
+The options are the ones `npx @oesc/core-brain --help` lists: `--clients`, `--main`, `--yes`, `--dry-run`,
+`--memory-home`, `--agent`, `--port`, `--no-service`, `--no-runtime`.
 
-Without `--install-runtime`, an existing real runtime is required for embedding
+With `--no-runtime`, an existing real runtime is required for embedding
 operations. The runtime is `@huggingface/transformers@4.3.0`; the model is
-`Xenova/bge-small-en-v1.5`. The first real embedding operation downloads model
+`Xenova/paraphrase-multilingual-MiniLM-L12-v2`. The first real embedding operation downloads model
 weights; use `CORE_BRAIN_OFFLINE=1` only after caching them. There is no automatic
 production fallback to a test embedder. Runtime packages, model weights and live
 memory remain outside this Git checkout.
@@ -489,8 +419,8 @@ other user settings. Re-review changed native hooks when required by Codex.
 Use the README agent prompt and verify the target's current official contracts.
 The required adaptation points are:
 
-1. MCP stdio registration and tool naming. `codex-mcp.mjs` fixes identity to
-   `codex`; a different identity needs an explicit host adapter and policy.
+1. MCP registration and tool naming. The service's `/mcp/codex` surface fixes identity to
+   `codex` (`mcp/codex-memory.mts`); a different identity needs its own surface and policy.
 2. Startup/context and user-prompt lifecycle events, with that CLI's supported
    trusted hook mechanism. Map them to the original plugin callbacks.
 3. Compaction: provide the actual discarded and retained textual message parts
@@ -513,7 +443,7 @@ startup/compaction hooks, with the limits documented in its
 memory identity is not supplied by the Codex adaptation.
 
 For the agents and helpers, a new CLI needs a sheet in `global/hosts/` and, if its agent files have another
-header, a branch in `header()` of `scripts/host_files.py`. A CLI that speaks MCP over HTTP gets the skills
+header, a branch in `header()` of `installer/agents.mjs`. A CLI that speaks MCP over HTTP gets the skills
 from the `core-brain-mcp` server with nothing but its address.
 
 ## 7. Verification and references
@@ -528,7 +458,7 @@ from the `core-brain-mcp` server with nothing but its address.
 | File context missing                          | Check installed injector config, resolved file paths, selected agent and native hook review; see section 4.5                                       |
 
 ```bash
-python3 tests/test_install.py
+node --test tests/installer.test.mjs
 node tests/codex-compaction.mjs
 node --test tests/codex-context-inject.mjs
 bash global/opencode/plugins/context-inject/check.sh

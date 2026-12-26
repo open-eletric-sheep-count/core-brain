@@ -42,8 +42,7 @@ plugin tool, which knows the calling agent from its session.`;
 const HELP_TOPICS: Record<string, string> = {
   core_recall: `core_recall { query?, limit? }
 
-Recall memories from the global namespace with a hybrid BM25 + vector search fused by RRF (the
-cross-encoder reranker is OFF by default; switch it on with CORE_BRAIN_RERANKER=ms-marco).
+Recall memories from the global namespace with a hybrid BM25 + vector search fused by RRF.
 global namespace only — this is not an agent view; per-agent recall goes through the \`core_memory\` tool.
 
 - query: text to rank against (string). Omit it to list the most recently updated records.

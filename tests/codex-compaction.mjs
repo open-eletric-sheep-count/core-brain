@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { runNativeHook } from '../global/codex/adapters/core-brain/codex-hook.mjs';
+import { runNativeHook } from '../global/opencode/plugins/core-brain/mcp/codex-memory.mts';
 
 const root = mkdtempSync(join(tmpdir(), 'codex-compaction-contract-'));
 const previousMemoryHome = process.env.CORE_BRAIN_HOME;

@@ -18,16 +18,30 @@
 // Where it reads from is configuration, not code (USER, 2026-12-12): the repository copies come first,
 // so the installer does not have to put anything in the home for the gateway to work.
 
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONFIG_FILE = join(HERE, "config.json");
-const STATE_DIR = join(homedir(), ".local", "state", "opencode");
-const INDEX_FILE = join(STATE_DIR, "skills-index.json");
-const SYNONYMS_FILE = join(STATE_DIR, "skills-synonyms.json");
+/** The hub serves every client, so its index lives in the core-brain home, not in a client's folder (USER, 2026-12-24). */
+const HUB_DIR = process.env.CORE_BRAIN_HOME || join(homedir(), ".config", "core-brain");
+export const INDEX_FILE = join(HUB_DIR, "skills-index.json");
+/** Where the installer puts the skills when the config names no folder. */
+export const DEFAULT_SKILLS_DIR = join(HUB_DIR, "skills");
+const SYNONYMS_FILE = join(HUB_DIR, "skills-synonyms.json");
+/** One JSON line per search: what was asked and what came back (USER, 2026-12-24). */
+export const SEARCH_LOG = join(HUB_DIR, "logs", "skill-search.jsonl");
+/** One JSON line per skill loaded, by any of the ways a client loads one (USER, 2026-12-24). */
+export const LOAD_LOG = join(HUB_DIR, "logs", "skill-load.jsonl");
+/**
+ * One JSON line per USER message (time, client, session; never the text), always on: the yardstick
+ * that turns the other logs into proportions (USER, 2026-12-24).
+ */
+export const MESSAGE_LOG = join(HUB_DIR, "logs", "messages.jsonl");
+/** One JSON line per message the passive search looked at, with what it suggested (USER, 2026-12-24). */
+export const PASSIVE_LOG = join(HUB_DIR, "logs", "skill-passive.jsonl");
 /** The system thesaurus, when the machine has one. English: the skills are described in English. */
 const THESAURUS = "/usr/share/mythes/th_en_US_v2.dat";
 const MAX_SYNONYMS = 6;
@@ -64,7 +78,7 @@ function config(): string[] {
     const sources: string[] = Array.isArray(parsed.sources) ? parsed.sources.map(String) : [];
     return sources.map(expand);
   } catch {
-    return [join(homedir(), ".config", "opencode", "skills")];
+    return [DEFAULT_SKILLS_DIR];
   }
 }
 
@@ -101,7 +115,20 @@ function describe(folder: string, id: string): Skill | null {
       .find((line) => line.trim().length > 40);
     description = prose ? prose.trim() : "";
   }
-  return { id, name, description, path: manifest };
+  return { id, name, description: unquoted(description), path: manifest };
+}
+
+/** A YAML scalar written in quotes (needed when the text holds `: `) is indexed without them. */
+export function unquoted(text: string): string {
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text.slice(1, -1);
+    }
+  }
+  if (text.length >= 2 && text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replace(/''/g, "'");
+  return text;
 }
 
 /**
@@ -161,6 +188,7 @@ function build(): void {
       // First source wins: a skill present in the repository and in the mirror is read from the repo.
       if (skills.has(entry)) continue;
       const skill = describe(folder, entry);
+      if (!skill) console.warn(`  skipped ${folder}: no SKILL.md, so the skill cannot be found`);
       if (skill) {
         skills.set(entry, skill);
         seenIn[entry] = source;
@@ -168,7 +196,7 @@ function build(): void {
     }
   }
   const list = [...skills.values()].sort((a, b) => a.id.localeCompare(b.id));
-  if (!existsSync(STATE_DIR)) mkdirSync(STATE_DIR, { recursive: true });
+  if (!existsSync(HUB_DIR)) mkdirSync(HUB_DIR, { recursive: true });
   writeFileSync(
     INDEX_FILE,
     JSON.stringify({ builtAt: new Date().toISOString(), sources: config(), skills: list }, null, 1),
@@ -182,7 +210,7 @@ function build(): void {
   }
 }
 
-function index(): Skill[] {
+export function index(): Skill[] {
   if (!existsSync(INDEX_FILE)) {
     console.error("no index yet — run: node skill-gateway.mts build");
     process.exit(1);
@@ -309,6 +337,40 @@ export function findSkills(
     .filter((row) => row.points > 0)
     .sort((a, b) => b.points - a.points)
     .slice(0, limit);
+}
+
+export interface SearchEvent { client: string; session?: string; query: string; hits: Hit[] }
+/** `via` is the tool that loaded it: skills_load (the hub), skill (OpenCode's own), Skill (Claude Code's own). */
+export interface LoadEvent { client: string; session?: string; skill: string; via: string; found?: boolean }
+
+/** A failure to write a log never fails the tool. */
+export function appendRow(file: string, row: object): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...row }) + "\n");
+  } catch (error) {
+    console.error(`[skill-gateway] ${file} not written: ${(error as Error)?.message ?? error}`);
+  }
+}
+
+export function logSkillSearch({ hits, ...event }: SearchEvent, file = SEARCH_LOG): void {
+  appendRow(file, { ...event, hits: hits.map(({ skill, points }) => ({ id: skill.id, points })) });
+}
+
+export interface MessageEvent { client: string; session?: string; subagent?: boolean }
+
+export function logMessage(event: MessageEvent, file = MESSAGE_LOG): void {
+  appendRow(file, event);
+}
+
+/** Logs a Claude Code / Codex `UserPromptSubmit`; every other hook event is ignored. */
+export function logHookMessage(input: any, client: string): void {
+  if (input?.hook_event_name !== "UserPromptSubmit") return;
+  logMessage({ client, ...(input.session_id ? { session: String(input.session_id) } : {}) });
+}
+
+export function logSkillLoad(event: LoadEvent, file = LOAD_LOG): void {
+  appendRow(file, event);
 }
 
 /**

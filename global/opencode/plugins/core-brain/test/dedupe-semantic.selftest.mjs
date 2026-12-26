@@ -20,6 +20,7 @@
 
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { storeLegacyTwin } from "./fixtures/legacy-twin.mjs";
 import { join } from "node:path";
 
 import {
@@ -222,7 +223,7 @@ check("the second pass does not change the file", JSON.stringify(recordsOfAlpha(
 // 3. mode "text": the old exact-text pass still collapses exact duplicates
 // ---------------------------------------------------------------------------
 await engine.invoke("CB_GAMMA", { op: "store", text: "Duplicate in Gamma." });
-await engine.invoke("CB_GAMMA", { op: "store", text: "Duplicate in Gamma." });
+await storeLegacyTwin(engine, "CB_GAMMA", join(ROOT, "agents", "CB_GAMMA", "memories.json"), "Duplicate in Gamma.");
 const textOnly = await engine.invoke("CB_ALPHA", {
   op: "admin", action: "dedupe", args: { apply: true, mode: "text", ns: "agent:CB_GAMMA" },
 });

@@ -53,8 +53,8 @@ cat ~/.config/opencode/plugins/core-brain/VERSION   # 1.2.0 → you are done
 4. **Install the 1.2 code** (do not delete the data root first):
 
    ```bash
-   bash install.sh --host opencode --dry-run
-   bash install.sh --host opencode
+   npx @oesc/core-brain update --dry-run
+   npx @oesc/core-brain update
    ```
 
    The installer only replaces code; `~/.config/core-brain` is the data and is left alone.

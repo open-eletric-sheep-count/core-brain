@@ -115,7 +115,7 @@ try {
   // No rule lost: every sentence of the OLD long descriptions is now in its help topic.
   const OLD_DESCRIPTIONS = {
     core_recall: [
-      "Recall memories from the global namespace with a hybrid BM25 + vector search fused by RRF (the cross-encoder reranker is OFF by default; switch it on with CORE_BRAIN_RERANKER=ms-marco).",
+      "Recall memories from the global namespace with a hybrid BM25 + vector search fused by RRF.",
       "global namespace only — this is not an agent view; per-agent recall goes through the `core_memory` tool.",
     ],
     core_status: [

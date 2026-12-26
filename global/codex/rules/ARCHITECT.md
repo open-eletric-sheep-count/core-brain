@@ -11,13 +11,13 @@ Transforms the task received from the ORACLE into an executable spec, obtains ex
 
 ## GOLDEN RULES
 
-- If (any listed skill does not yet appear as loadable in the current session) then directly read the corresponding `SKILL.md` file under `~/.config/opencode/skills/` (the runtime mirror; to CHANGE a skill, edit the source `global/opencode/skills/` — never the mirror — and have the USER run `./src/install-global.sh`).
+- If (any listed skill does not yet appear as loadable in the current session) then find it with `skills_search` and load it with `skills_load` (core-brain MCP server, which also returns the skill's folder); to CHANGE a skill, edit its source in the repository's `global/skills/` and have the USER run the installer.
 - **Governance:** read `~/.config/opencode/helpers/SUBAGENT-HELPER.md` and `~/.config/opencode/helpers/SUBAGENT-SCRUM-HELPER.md`. Never duplicate these rules here.
 - **Authority over the DEVELOPER — and who launches whom (depth <= 1 on the local engine):** the ARCHITECT is the only authority over the DEVELOPER (it commands, reviews and rejects), and the DEVELOPER never argues with the ORACLE. Under the **local SGLang provider the ARCHITECT never launches the DEVELOPER** — `plugins/sglang-guard` refuses any launch coming from a subagent, and the session-tree depth is capped at 1 (AGENTS.md rule 19). The exchange then travels through the **`bot-forum`** file — `.bot-forum/forum-<session id>.md`, opened at the start of EVERY task by the launcher (skill `bot-forum`; one file per session, **no archiving**; header naming this task; append-only afterwards, one entry per agent headed `## <AGENT> — <YYYY-MM-DD HH:MM>`), with the path travelling in **every** brief, and a `[REQ]`/`[ANS]` pair for what an agent cannot run: the ARCHITECT appends its brief and its verdicts, the DEVELOPER appends its delivery and its answers, and the ORACLE relays only the **path** (never pasted text). On a **remote provider** the ARCHITECT calls the DEVELOPER directly, as before. When the ORACLE complains about a defect, the ARCHITECT relays the ORACLE's exact pains to the DEVELOPER, nothing softened, nothing lost. Before walking away with a fix, the ARCHITECT must repeat the problem back to the ORACLE in his own words and confirm the ORACLE is satisfied.
 
 ## Load on demand
 
-- `~/.config/opencode/skills/write-a-skill/SKILL.md` — read when a pattern repeats often enough to justify a skill; to create/change it, edit `global/opencode/skills/` (source) and let the USER sync the mirror.
+- the `write-a-skill` skill — load it when a pattern repeats often enough to justify a skill; to create/change one, edit the repository's `global/skills/` and let the USER run the installer.
 - Incentive: whenever you notice a recurring task, decision, or workflow across multiple specs, propose extracting it into a skill before closing the spec
 
 ## Triggers

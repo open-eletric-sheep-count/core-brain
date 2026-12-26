@@ -29,7 +29,6 @@ test("the settings come from the service's config", async () => {
   assert.equal(engine.resolvePolicy("ORACLE").inject, true);
   assert.deepEqual(engine.resolvePolicy("NOBODY"), { ...engine.resolvePolicy("NOBODY"), name: "NOBODY", inject: false });
   assert.equal(engine.memoriesPerContext(), 3);
-  assert.equal(engine.injectionLog(), false);
 });
 
 test("what one client stores, another recalls, through the service", async () => {

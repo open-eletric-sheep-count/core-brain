@@ -14,25 +14,8 @@ There are no added filters, summaries or content limits. The handler sets
 
 ## Install
 
-From the repository root, install just this component:
-
-```bash
-bash install.sh --host codex --context-inject-only --dry-run
-bash install.sh --host codex --context-inject-only
-```
-
-The normal `--host codex` suite installation also includes it. Existing MCPs,
-memory, other hooks and customized injector configuration are preserved by
-`--context-inject-only`. The suite installer retains its existing behavior.
-
-For Windows Codex with a WSL Node runtime, run inside WSL:
-
-```bash
-bash install.sh --host codex --context-inject-only \
-  --target /mnt/c/Users/YOUR_WINDOWS_USER/.codex \
-  --node /absolute/path/to/linux/node \
-  --wsl-distro Ubuntu --wsl-user YOUR_LINUX_USER
-```
+It is installed with the Codex client: `npx @oesc/core-brain install --clients codex`. Existing MCPs,
+memory, other hooks and customized injector configuration are preserved.
 
 Restart Codex, then review the installed commands through `/hooks`. Installation
 does not write trust records or bypass native hook review. Existing running
@@ -85,7 +68,7 @@ Contract: [official Codex hooks documentation](https://learn.chatgpt.com/docs/ho
 
 ```bash
 node --test tests/codex-context-inject.mjs
-python3 tests/test_install.py
+node --test tests/installer.test.mjs
 ```
 
 Tests use disposable directories. They exercise actual file reads, complete

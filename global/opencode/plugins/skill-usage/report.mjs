@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// skill-usage report — what the USER actually uses, read from the diary the plugin writes.
+// skill-usage report — what the USER actually uses, read from the hub's load log (skill-load.jsonl).
 //
 // Usage:  node report.mjs [--json] [--skills <dir>]
 //
@@ -7,12 +7,13 @@
 // plus the ones never used, which is the list the USER wants to delete from. No network, no
 // dependency, and it never writes anything.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_SKILLS_DIR, LOAD_LOG } from "../skill-gateway/skill-gateway.mts";
+import { knownSkills } from "./rules.mts";
 
 const STATE_DIR = join(homedir(), ".local", "state", "opencode");
-const USAGE_FILE = join(STATE_DIR, "skill-usage.jsonl");
 const FIRST_SEEN_FILE = join(STATE_DIR, "skill-first-seen.json");
 
 function argument(name, fallback) {
@@ -20,32 +21,9 @@ function argument(name, fallback) {
   return index === -1 ? fallback : process.argv[index + 1];
 }
 
-const SKILLS_DIR = argument("--skills", join(homedir(), ".config", "opencode", "skills"));
-/** The gateway's index: the skills that exist now that they no longer live in the home. */
-const GATEWAY_INDEX = join(STATE_DIR, "skills-index.json");
-
-/**
- * The skills that exist, in the order of trust: the gateway's index first, the folder second.
- *
- * Since 2026-12-12 the skills live in the repositories and the home no longer holds them (the skill
- * tool reads the repo paths directly). The report has to follow the same list as the gateway, or
- * «never used» would be answered against an empty folder — the report would lose half its meaning
- * exactly when the skills moved (USER, 2026-12-12).
- */
+const SKILLS_DIR = argument("--skills", DEFAULT_SKILLS_DIR);
 function installed() {
-  try {
-    if (existsSync(GATEWAY_INDEX)) {
-      const index = JSON.parse(readFileSync(GATEWAY_INDEX, "utf8"));
-      const ids = (index.skills ?? []).map((skill) => skill.id).filter(Boolean);
-      if (ids.length > 0) return ids;
-    }
-  } catch {
-    // fall through to the folder
-  }
-  if (!existsSync(SKILLS_DIR)) return [];
-  return readdirSync(SKILLS_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
+  return knownSkills(SKILLS_DIR);
 }
 
 function firstSeen() {
@@ -59,8 +37,8 @@ function firstSeen() {
 function usage() {
   const counts = new Map();
   const last = new Map();
-  if (!existsSync(USAGE_FILE)) return { counts, last };
-  for (const line of readFileSync(USAGE_FILE, "utf8").split("\n")) {
+  if (!existsSync(LOAD_LOG)) return { counts, last };
+  for (const line of readFileSync(LOAD_LOG, "utf8").split("\n")) {
     if (line.trim().length === 0) continue;
     let row;
     try {
@@ -69,7 +47,7 @@ function usage() {
       continue;
     }
     const skill = row.skill ?? "";
-    if (skill.length === 0) continue;
+    if (skill.length === 0 || row.found === false) continue;
     counts.set(skill, (counts.get(skill) ?? 0) + 1);
     const at = row.at ?? "";
     if (at > (last.get(skill) ?? "")) last.set(skill, at);

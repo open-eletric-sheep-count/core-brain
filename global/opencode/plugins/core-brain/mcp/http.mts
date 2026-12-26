@@ -16,8 +16,22 @@ import { onClaudeHook } from "../../skill-usage/rules.mts";
 import { callSkillTool, INSTRUCTIONS, SKILL_TOOLS } from "../../skill-gateway/tools.mts";
 import { memoryRoute } from "./memory-routes.mts";
 import { callMemoryTool, memoryTool, onClaudeMemoryHook } from "./claude-memory.mts";
+import { callCodexMemoryTool, onCodexMemoryHook } from "./codex-memory.mts";
 import { callChangelogTool, changelogTools, onClaudeChangelogHook } from "./claude-changelog.mts";
 import { callCrontabTool, crontabTools } from "./crontab-tools.mts";
+import { warmPassiveSearch, withSkillSuggestion } from "../../skill-gateway/passive.mts";
+import { onboardingNotice } from "../../skill-gateway/skill-onboarding.mts";
+
+/** Adds the skill-onboarding notice to a main session's message; a Claude subagent's input has an agent_id. */
+function withOnboarding(input: any, answer: any): any {
+  if (input?.hook_event_name !== "UserPromptSubmit") return answer;
+  const notice = onboardingNotice({ session: String(input?.session_id ?? ""), main: !input?.agent_id });
+  if (!notice) return answer;
+  const current = answer?.hookSpecificOutput?.additionalContext;
+  const additionalContext = typeof current === "string" && current ? `${current}\n\n${notice}` : notice;
+  return { ...answer, hookSpecificOutput: { ...answer?.hookSpecificOutput, hookEventName: "UserPromptSubmit", additionalContext } };
+}
+import { logHookMessage } from "../../skill-gateway/skill-gateway.mts";
 
 const PORT = Number(process.env.CORE_BRAIN_MCP_PORT || 7130);
 const LOOPBACK = /^(127\.0\.0\.1|localhost)(:\d+)?$/;
@@ -26,7 +40,9 @@ function fail(code: number, message: string): Error & { code: number } {
   return Object.assign(new Error(message), { code });
 }
 
-async function handle(method: string, params: Record<string, any>): Promise<object> {
+/** `/mcp/skills` serves only the skill tools; `/mcp/codex` serves them all, with `core_memory` as the Codex agent. */
+async function handle(method: string, params: Record<string, any>, surface = "/mcp"): Promise<object> {
+  const skillsOnly = surface === "/mcp/skills";
   switch (method) {
     case "initialize":
       return {
@@ -38,6 +54,7 @@ async function handle(method: string, params: Record<string, any>): Promise<obje
     case "ping":
       return {};
     case "tools/list": {
+      if (skillsOnly) return { tools: SKILL_TOOLS };
       const memory = await memoryTool().catch((error) => {
         console.error(`[core-brain mcp] core_memory not listed: ${error?.message ?? error}`);
         return null;
@@ -51,11 +68,12 @@ async function handle(method: string, params: Record<string, any>): Promise<obje
     case "tools/call": {
       let text: string | null;
       try {
-        text = params.name === "core_memory"
-          ? await callMemoryTool(params.arguments ?? {})
+        const client = surface === "/mcp/codex" ? "codex" : surface === "/mcp/skills" ? "unknown" : "claude";
+        text = skillsOnly ? await callSkillTool(String(params.name), params.arguments ?? {}, "", client) : params.name === "core_memory"
+          ? await (surface === "/mcp/codex" ? callCodexMemoryTool : callMemoryTool)(params.arguments ?? {})
           : await callChangelogTool(String(params.name), params.arguments ?? {}) ??
             await callCrontabTool(String(params.name), params.arguments ?? {}) ??
-            await callSkillTool(String(params.name), params.arguments ?? {});
+            await callSkillTool(String(params.name), params.arguments ?? {}, "", client);
       } catch (error) {
         return { content: [{ type: "text", text: `ERROR: ${(error as Error)?.message ?? error}` }], isError: true };
       }
@@ -79,8 +97,9 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   }
   if (request.url?.startsWith("/memory/")) return memoryRoute(request, response);
   // /hook/claude takes what Claude Code sends after each tool (a hook of type "http") and answers it.
-  const hooks = ["/hook/claude", "/hook/claude/memory", "/hook/claude/changelog"];
-  if (request.url !== "/mcp" && !hooks.includes(request.url ?? "")) {
+  const hooks = ["/hook/claude", "/hook/claude/memory", "/hook/claude/changelog", "/hook/codex/memory"];
+  const surfaces = ["/mcp", "/mcp/skills", "/mcp/codex"];
+  if (!surfaces.includes(request.url ?? "") && !hooks.includes(request.url ?? "")) {
     return reply(response, 404);
   }
   if (request.method !== "POST") return reply(response, 405);
@@ -95,16 +114,23 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   }
   if (request.url === "/hook/claude") return reply(response, 200, onClaudeHook(message));
   // /hook/claude/memory: the memory's hooks for Claude Code (claude-memory.mts).
-  if (request.url === "/hook/claude/memory") return reply(response, 200, await onClaudeMemoryHook(message));
+  if (request.url === "/hook/claude/memory") {
+    logHookMessage(message, "claude");
+    return reply(response, 200, withOnboarding(message, await withSkillSuggestion(message, "claude", await onClaudeMemoryHook(message))));
+  }
   // /hook/claude/changelog: what changed in the tools, for Claude Code (claude-changelog.mts).
   if (request.url === "/hook/claude/changelog") return reply(response, 200, await onClaudeChangelogHook(message));
+  if (request.url === "/hook/codex/memory") {
+    logHookMessage(message, "codex");
+    return reply(response, 200, withOnboarding(message, await withSkillSuggestion(message, "codex", await onCodexMemoryHook(message))));
+  }
   if (typeof message?.method !== "string") {
     return reply(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
   }
   if (message.id === undefined) return reply(response, 202); // a notification: nothing to answer
 
   try {
-    reply(response, 200, { jsonrpc: "2.0", id: message.id, result: await handle(message.method, message.params ?? {}) });
+    reply(response, 200, { jsonrpc: "2.0", id: message.id, result: await handle(message.method, message.params ?? {}, request.url) });
   } catch (error) {
     const { code, message: text } = error as { code?: number; message?: string };
     reply(response, 200, { jsonrpc: "2.0", id: message.id, error: { code: Number(code) || -32603, message: String(text) } });
@@ -128,4 +154,5 @@ server.listen(PORT, "127.0.0.1", () => {
   import("../../crontab/index.ts")
     .then(({ startClock }) => startClock("service"))
     .catch((error) => console.error(`[core-brain mcp] no clock: ${error?.message ?? error}`));
+  warmPassiveSearch();
 });

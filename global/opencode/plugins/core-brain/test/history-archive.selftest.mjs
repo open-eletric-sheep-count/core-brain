@@ -45,10 +45,14 @@ const count = (table) => {
   return value;
 };
 
-// Arrange: one duplicated pair (so apply retires one) + one distinct memory.
+// Arrange: one duplicated pair as old bases hold it (`store` refuses an active twin since
+// 2026-12-25, so the copy is rewritten in place) + one distinct memory.
 const SAME = "The Jarvis tray shows the session name at the end of the tooltip.";
 await engine.invoke("CB_ALPHA", { op: "store", text: SAME });
-await engine.invoke("CB_ALPHA", { op: "store", text: SAME });
+const twin = await engine.invoke("CB_ALPHA", { op: "store", text: "A placeholder the twin overwrites." });
+const writable = new DatabaseSync(join(ROOT, "memory.db"));
+writable.prepare("UPDATE memories SET text = ? WHERE id = ?").run(SAME, twin.id);
+writable.close();
 await engine.invoke("CB_ALPHA", { op: "store", text: "The Ravenloft glossary lists seventeen terms." });
 
 check("3 rows live before the collapse", count("memories") === 3, `rows=${count("memories")}`);

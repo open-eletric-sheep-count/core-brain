@@ -1,8 +1,30 @@
 {
   "source": "core-brain",
   "title": "core-brain",
-  "version": "2026-12-23.1",
+  "version": "2026-12-26.1",
   "entries": [
+    {
+      "version": "2026-12-26.1",
+      "date": "2026-12-26",
+      "title": "`skills_onboarding` is gone: the skills' installation is answered with a shell command",
+      "breaking": true,
+      "changes": [
+        "A `[skill-onboarding]` notice now carries a `command:` line (`node <path>/onboarding-cli.mts`). Run it in the shell with `start`, `later`, `next`, `status` or `skip <id> --reason <why>`, as the skill `skill-onboarding` says. Do not look for an MCP tool and do not ask the USER to reconnect anything."
+      ],
+      "renamed": {
+        "skills_onboarding": "node <path>/onboarding-cli.mts (the notice's command: line)"
+      }
+    },
+    {
+      "version": "2026-12-25.1",
+      "date": "2026-12-25",
+      "title": "New tool `skills_onboarding`: installs the skills a `[skill-onboarding]` notice asks about",
+      "changes": [
+        "A `[skill-onboarding]` notice in a main session's message asks the USER once whether the skills may be installed. Load the skill `skill-onboarding` and follow it.",
+        "On yes call `skills_onboarding { answer: \"start\" }` of the core-brain MCP server and launch the background worker it describes; the worker calls `next` and `skip`, the main session `status`. `later` stops the question.",
+        "If `skills_onboarding` is not in your tool list, your session connected before the update: ask the USER to reconnect the core-brain MCP server (in Claude Code, `/mcp`) before you answer the notice. Read `skills_help`."
+      ]
+    },
     {
       "version": "2026-12-23.1",
       "date": "2026-12-23",

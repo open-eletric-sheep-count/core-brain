@@ -3,7 +3,7 @@
 # install-global.sh — installs the core-brain layer for Claude Code.
 #
 # What it brings:
-#   the agents and helpers (global/agents, global/helpers, written for Claude Code by scripts/host_files.py)
+#   the agents and helpers (global/agents, global/helpers, written for Claude Code by installer/host-files.mjs)
 #   in ~/.claude/agents and ~/.claude/helpers. ORACLE is an agent like the others: start it when you want
 #   it with `claude --agent ORACLE`; ordinary sessions do not change.
 #   service core-brain-mcp (systemd, user)  the core-brain MCP server, always on, at 127.0.0.1:7130
@@ -35,17 +35,13 @@ URL="http://127.0.0.1:$PORT/mcp"
 
 echo "==> core-brain Claude Code layer: $PLUGINS"
 
-if command -v python3 >/dev/null; then
-  python3 "$REPO_PLUGINS/../../../scripts/host_files.py" --host claude --target "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ||
-    echo "    WARN: agents and helpers not installed." >&2
-else
-  echo "    WARN: python3 not found — agents and helpers not installed." >&2
-fi
-
 if ! command -v node >/dev/null; then
   echo "    WARN: node not found — nothing installed." >&2
   exit 0
 fi
+
+node "$REPO_PLUGINS/../../../installer/host-files.mjs" --host claude --target "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ||
+  echo "    WARN: agents and helpers not installed." >&2
 
 # The service. PATH is this shell's: systemd does not read ~/.bashrc, where node (nvm) usually enters it.
 if command -v systemctl >/dev/null; then

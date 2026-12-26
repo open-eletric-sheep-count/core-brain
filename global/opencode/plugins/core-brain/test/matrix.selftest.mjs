@@ -300,6 +300,19 @@ await row(19, "unlisted namespace not in another agent's read union / from:agent
   assert(!scannedMentions(union.scanned, "CB_UNLISTED"), `default union must exclude CB_UNLISTED: ${JSON.stringify(union.scanned)}`);
 });
 
+// 20 — an agent without global access reads only its own space: a public agent's space stays out too
+// (README access matrix: private + no global access reads agent_db(A) only). Seen live on 2026-12-25:
+// ISOLATED recalled a private:false ORACLE memory.
+await row(20, "CB_GAMMA (no global access) never reads public CB_ALPHA, by union or by name", async () => {
+  const m = marker("l20-alpha-public");
+  await engine.invoke("CB_ALPHA", { op: "store", text: m, target: "self" });
+  const union = await engine.invoke("CB_GAMMA", { op: "recall", query: m });
+  assert(!union.results.some((rec) => rec && rec.text === m), "default union must not return CB_ALPHA's memory");
+  assert(!scannedMentions(union.scanned, "CB_ALPHA"), `default union must exclude CB_ALPHA: ${JSON.stringify(union.scanned)}`);
+  const direct = await engine.invoke("CB_GAMMA", { op: "recall", from: "agent:CB_ALPHA", query: m });
+  assert(direct.results.length === 0, `direct read must be empty, got ${direct.results.length}`);
+});
+
 // ---------------------------------------------------------------------------
 // Report + exit code
 // ---------------------------------------------------------------------------

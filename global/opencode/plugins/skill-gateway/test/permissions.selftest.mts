@@ -9,7 +9,8 @@ import path from "node:path";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "skill-gateway-perm-"));
 process.env.HOME = home;
-const state = path.join(home, ".local", "state", "opencode");
+const state = path.join(home, ".config", "core-brain");
+process.env.CORE_BRAIN_HOME = state;
 fs.mkdirSync(state, { recursive: true });
 const skill = (id, description) => ({ id, name: id, description, path: `/skills/${id}/SKILL.md` });
 fs.writeFileSync(

@@ -1,4 +1,4 @@
-// The memory policy (<memory-home>/config.json): merged, never replaced. Same rules as install_global.py.
+// The memory policy (<memory-home>/config.json): merged, never replaced.
 import path from "node:path";
 import { readJsonObject } from "./files.mjs";
 
@@ -18,6 +18,8 @@ export function mergedPolicy({ policyFile, pluginsDir, clients, opencodeAgents, 
   if (typeof policy.embedModel !== "string" || policy.embedModel === "") {
     if (typeof template.embedModel === "string" && template.embedModel) policy.embedModel = template.embedModel;
   }
+  // Labs (trial features) start off: a trial is switched on by hand, never by an install.
+  if (typeof policy.labs !== "boolean") policy.labs = false;
   const names = rows.map((row) => row.name);
   if (new Set(names).size !== names.length) throw new Error("Memory policy contains duplicate agent identities");
   if (clients.includes("opencode")) {

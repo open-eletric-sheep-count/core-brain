@@ -32,7 +32,7 @@ export const CALLER_FIELD = "claudeCaller";
 type Hook = (event: Record<string, unknown>) => Promise<void>;
 interface Tool { name: string; description: string; input: Record<string, unknown>; execute(input: unknown, arg?: unknown): Promise<{ content: string }> }
 
-const agents = new Map<string, string>(); // caller key → agent name
+export const agents = new Map<string, string>(); // caller key → agent name
 const lastBlock = new Map<string, string>(); // caller key → the block last given to Claude Code
 let loaded: Promise<{ hooks: Map<string, Hook>; tool: Tool | null }> | null = null;
 
@@ -52,7 +52,8 @@ export function callerOf(input: Record<string, any>): string {
   return input.agent_id ? `${input.session_id}/${input.agent_id}` : String(input.session_id ?? "");
 }
 
-function plugin() {
+/** The OpenCode plugin, loaded once and shared with the Codex hooks (codex-memory.mts). */
+export function plugin() {
   loaded ??= (async () => {
     const hooks = new Map<string, Hook>();
     let tool: Tool | null = null;

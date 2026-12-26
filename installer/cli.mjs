@@ -67,7 +67,7 @@ export function resolvePaths(home, memoryHomeOption, useEnvironment) {
     home,
     opencode: path.resolve(env.OPENCODE_CONFIG_DIR ?? path.join(home, ".config", "opencode")),
     codex: path.resolve(env.CODEX_HOME ?? path.join(home, ".codex")),
-    skills: path.join(home, ".agents", "skills"),
+    skills: path.join(memoryHome, "skills"),
     claude: path.resolve(env.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude")),
     memoryHome,
     runtime: path.resolve(env.CORE_BRAIN_RUNTIME_DIR ?? path.join(memoryHome, "runtime")),
@@ -134,8 +134,10 @@ async function install(opts, home, useEnvironment, previous) {
   const context = { plan, repo: REPO, paths, node: process.execPath, port, useClaudeCli };
 
   for (const client of clients) HOSTS[client].plan(context);
+  plan.copyTree(path.join(REPO, "global", "skills"), paths.skills);
   const pluginsDir = clients.includes("opencode") ? opencode.pluginsDir(paths) : path.join(paths.memoryHome, "plugins");
-  if (!clients.includes("opencode") && clients.includes("claude")) {
+  const needsService = clients.includes("claude") || clients.includes("codex");
+  if (!clients.includes("opencode") && needsService) {
     plan.copyTree(path.join(REPO, "global", "opencode", "plugins"), pluginsDir);
   }
   const policyFile = path.join(paths.memoryHome, "config.json");
@@ -158,7 +160,7 @@ async function install(opts, home, useEnvironment, previous) {
     if (clients.includes("claude") && useClaudeCli) report.push(`claude mcp: ${claude.register(context)}`);
   }
   if (!opts["no-runtime"]) report.push(`runtime: ${installRuntime({ pluginsDir: path.join(REPO, "global", "opencode", "plugins"), runtimeDir: paths.runtime, dryRun })}`);
-  if (clients.includes("claude") && !opts["no-service"]) {
+  if (needsService && !opts["no-service"]) {
     report.push(`service: ${installService({ platform: process.platform, home, node: process.execPath, pluginsDir, port, logDir: paths.memoryHome, dryRun }).status}`);
   }
   report.push(dryRun ? "dry run: nothing was written" : `done. Restart ${clients.map((client) => HOSTS[client].label).join(", ")}, then run: npx @oesc/core-brain doctor`);
@@ -177,13 +179,13 @@ async function doctor(home, useEnvironment, opts) {
     const p = manifest.paths;
     const expected = {
       opencode: path.join(p.opencode, "plugins", "core-brain", "mcp", "server.js"),
-      codex: path.join(p.codex, "adapters", "core-brain", "launch.mjs"),
+      codex: path.join(p.codex, "hooks", "core-brain", "core-brain-hook.mjs"),
       claude: path.join(p.claude, "hooks", "core-brain", "context-inject.mts"),
     };
     for (const client of manifest.clients) check(`${HOSTS[client].label} files`, existsSync(expected[client]), expected[client]);
     check("memory policy", existsSync(path.join(p.memoryHome, "config.json")), path.join(p.memoryHome, "config.json"));
     check("embedding runtime", existsSync(path.join(p.runtime, "node_modules")), p.runtime);
-    if (manifest.clients.includes("claude")) {
+    if (manifest.clients.includes("claude") || manifest.clients.includes("codex")) {
       const url = `http://127.0.0.1:${manifest.port}/mcp`;
       let up = false;
       try {
@@ -205,7 +207,7 @@ function uninstall(home, useEnvironment, opts) {
   if (!manifest) throw new Error(`Nothing to uninstall: no ${manifestFile(paths)}`);
   const dryRun = opts["dry-run"];
   const lines = [];
-  if (manifest.clients.includes("claude") && !opts["no-service"]) {
+  if ((manifest.clients.includes("claude") || manifest.clients.includes("codex")) && !opts["no-service"]) {
     lines.push(dryRun ? "would remove the core-brain-mcp service" : `service: ${removeService({ platform: process.platform, home })}`);
   }
   const plan = new Plan();
@@ -213,7 +215,7 @@ function uninstall(home, useEnvironment, opts) {
     const changes = HOSTS[client].unregister(manifest.paths);
     for (const change of [changes].flat().filter(Boolean)) plan.write(change.file, change.content);
   }
-  const memoryData = (file) => file.startsWith(path.join(manifest.paths.memoryHome) + path.sep) && !file.startsWith(path.join(manifest.paths.memoryHome, "plugins") + path.sep);
+  const memoryData = (file) => file.startsWith(path.join(manifest.paths.memoryHome) + path.sep) && !["plugins", "skills"].some((folder) => file.startsWith(path.join(manifest.paths.memoryHome, folder) + path.sep));
   const removable = manifest.created.filter((file) => !plan.changes.has(path.resolve(file)) && !memoryData(file));
   if (dryRun) {
     lines.push(`would update ${plan.pending().size} configuration file(s) and delete ${removable.length} file(s)`);
@@ -232,8 +234,16 @@ function uninstall(home, useEnvironment, opts) {
   console.log(lines.join("\n"));
 }
 
+/** The logo the user sees first: in colour on a terminal that takes it, plain text anywhere else. */
+function showLogo(stream = process.stdout) {
+  const colour = stream.isTTY && !process.env.NO_COLOR && process.env.TERM !== "dumb";
+  const file = path.join(REPO, "docs", "images", colour ? "logo-color.txt" : "logo.txt");
+  if (existsSync(file)) stream.write(`${readFileSync(file, "utf8")}\n`);
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const opts = options(argv);
+  if (opts.command === "install" || opts.command === "update") showLogo();
   const home = path.resolve(opts.home ?? os.homedir());
   const useEnvironment = !opts.home;
   if (opts.help || opts.command === "help") return console.log(USAGE);

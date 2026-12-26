@@ -6,7 +6,6 @@
 //   node test/search.selftest.mjs --probe semantic
 //   node test/search.selftest.mjs --probe fusion [--verbose]
 //   node test/search.selftest.mjs --probe rerank
-//   node test/search.selftest.mjs --probe rerank-real
 //   node test/search.selftest.mjs --probe isolation-hybrid
 //   node test/search.selftest.mjs --probe stale-index
 //   node test/search.selftest.mjs --probe reindex
@@ -14,8 +13,7 @@
 //   node test/search.selftest.mjs --probe fusion-verbose
 //
 // Env knobs mirror D4: CORE_BRAIN_EMBEDDER=real|fixture,
-// CORE_BRAIN_RERANKER=off|ms-marco|fixture, CORE_BRAIN_OFFLINE=1,
-// CORE_BRAIN_FIXTURE_DIR. `--embedder`/`--reranker` set the same env from argv.
+// CORE_BRAIN_OFFLINE=1, CORE_BRAIN_FIXTURE_DIR. `--embedder` sets the same env from argv.
 //
 // Exit 0 only when the requested probe PASSes. Each probe creates its own
 // disposable CORE_BRAIN_HOME and removes it in `finally` (rule 21).
@@ -33,6 +31,7 @@ import {
   createFixtureEmbedder,
   createFixtureReranker,
 } from "./fixtures/embedder.mjs";
+import { MULTILINGUAL_MODEL_ID } from "../engine/embedder.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -46,7 +45,6 @@ const argValue = (flag) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 if (argv.includes("--embedder")) process.env.CORE_BRAIN_EMBEDDER = argValue("--embedder");
-if (argv.includes("--reranker")) process.env.CORE_BRAIN_RERANKER = argValue("--reranker");
 
 const PROBE = argValue("--probe");
 const VERBOSE = argv.includes("--verbose");
@@ -200,22 +198,19 @@ async function fusion({ verbose = VERBOSE } = {}) {
 }
 
 // AC3 — off keeps the RRF order and reranked=0; on changes it and reranked>0.
-async function rerankCommon({ real }) {
+async function rerank() {
   const query = PROBE_TEXTS.fusionQuery;
   const docs = [PROBE_TEXTS.fusionKeywordOnly, PROBE_TEXTS.fusionVectorOnly, PROBE_TEXTS.rerankAnchor];
-  const savedReranker = process.env.CORE_BRAIN_RERANKER;
-  process.env.CORE_BRAIN_RERANKER = "off"; // the off run must be off, whatever the caller exported
   const off = makeHarness();
   try {
     for (const text of docs) await off.engine.invoke("CB_ALPHA", { op: "store", text, target: "self" });
     const rOff = await off.engine.invoke("CB_ALPHA", { op: "recall", query, from: "self", limit: 5 });
-    process.env.CORE_BRAIN_RERANKER = real ? "ms-marco" : "fixture";
-    const on = makeHarness(real ? {} : { reranker: createFixtureReranker() });
+    const on = makeHarness({ reranker: createFixtureReranker() });
     try {
       for (const text of docs) await on.engine.invoke("CB_ALPHA", { op: "store", text, target: "self" });
       const rOn = await on.engine.invoke("CB_ALPHA", { op: "recall", query, from: "self", limit: 5 });
-      log("probe", real ? "rerank-real" : "rerank");
-      log("reranker", real ? "ms-marco (real)" : "fixture");
+      log("probe", "rerank");
+      log("reranker", "fixture");
       log("off.order", textsOf(rOff.results));
       log("off.reranked", rOff.reranked);
       log("off.mode", rOff.mode);
@@ -233,18 +228,8 @@ async function rerankCommon({ real }) {
     }
   } finally {
     off.cleanup();
-    if (savedReranker === undefined) delete process.env.CORE_BRAIN_RERANKER;
-    else process.env.CORE_BRAIN_RERANKER = savedReranker;
   }
 }
-const rerank = () => rerankCommon({ real: false });
-const rerankReal = async () => {
-  if ((process.env.CORE_BRAIN_EMBEDDER || "") !== "real") {
-    log("embedder_mode", process.env.CORE_BRAIN_EMBEDDER || "(unset)");
-    return bad("rerank-real requires CORE_BRAIN_EMBEDDER=real (weights cached)");
-  }
-  return rerankCommon({ real: true });
-};
 
 // AC5 — a live query from CB_GAMMA never widens the readable set.
 async function isolationHybrid() {
@@ -365,7 +350,7 @@ async function offline() {
     log("status.embedder", status.embedder);
     log("status.dim", status.dim);
     log("recall.count", r.results.length);
-    if (status.embedder !== "Xenova/bge-small-en-v1.5") {
+    if (status.embedder !== MULTILINGUAL_MODEL_ID) {
       return bad(`the real embedder must be active, got ${JSON.stringify(status.embedder)}`);
     }
     if (r.results.length < 1) return bad("offline recall returned nothing");
@@ -384,7 +369,6 @@ const PROBES = {
   fusion: () => fusion({ verbose: false }),
   "fusion-verbose": () => fusion({ verbose: true }),
   rerank,
-  "rerank-real": rerankReal,
   "isolation-hybrid": isolationHybrid,
   "stale-index": staleIndex,
   reindex,

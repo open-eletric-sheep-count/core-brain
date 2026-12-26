@@ -8,6 +8,8 @@
   },
   "files": [
     "installer/",
+    "docs/images/logo.txt",
+    "docs/images/logo-color.txt",
     "global/",
     "LICENSE",
     "README.md",

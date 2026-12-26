@@ -1,6 +1,6 @@
 // Agents and helpers for each CLI, made from ONE neutral copy (global/agents, global/helpers) and the
-// CLI's sheet (global/hosts/<cli>.json). Same rules as scripts/host_files.py.
-import { readdirSync, readFileSync } from "node:fs";
+// CLI's sheet (global/hosts/<cli>.json).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const ONLY = /^<!-- only: ([\w, -]+?) -->\n([\s\S]*?)^<!-- end -->\n/gm;
@@ -38,12 +38,13 @@ function header(text, host, name) {
   return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n${body}`;
 }
 
-/** { path relative to the CLI's folder: content } for every agent and helper of this CLI. */
-export function hostFiles(globalDir, host) {
+/** { path relative to the CLI's folder: content } for every agent and helper of this CLI; `sourceDir` may hold another layer's agents. */
+export function hostFiles(globalDir, host, sourceDir = globalDir) {
   const data = sheet(globalDir, host);
   const files = {};
   for (const kind of ["agents", "helpers"]) {
-    const folder = path.join(globalDir, kind);
+    const folder = path.join(sourceDir, kind);
+    if (!existsSync(folder)) continue;
     for (const file of readdirSync(folder).filter((name) => name.endsWith(".md")).sort()) {
       if ((data.skip ?? []).some((pattern) => globMatches(file, pattern))) continue;
       let text = render(readFileSync(path.join(folder, file), "utf8"), host, file, data);

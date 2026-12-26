@@ -63,7 +63,7 @@ Claude Code has its own hook with the same configuration format: `global/claude/
 Local (dev distribution):
 
 ```bash
-core-brain/global/opencode/install-global.sh
+npx @oesc/core-brain install --clients opencode
 ```
 
 From npm (published package):

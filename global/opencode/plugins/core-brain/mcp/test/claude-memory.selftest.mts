@@ -20,6 +20,8 @@ writeFileSync(join(home, "config.json"), JSON.stringify({
     { name: "DEVELOPER", hasGlobalAccess: true, private: true, inject: true },
   ],
   memoriesPerContext: 5,
+  compactionLearnings: true,
+  promptLearnings: true,
 }));
 Object.assign(process.env, {
   CORE_BRAIN_HOME: home, CORE_BRAIN_STORE: "json", CORE_BRAIN_EMBEDDER: "fixture", CLAUDE_CONFIG_DIR: claude,

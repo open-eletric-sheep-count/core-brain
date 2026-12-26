@@ -3,6 +3,13 @@
 A change here is a change in what an agent can call. The agent-relevant part of each change is also
 added to `global/opencode/changelogs.d/core-brain.changelog-feed.json`, the feed the `changelog` plugin delivers to sessions.
 
+## Unreleased — 2026-12-24
+
+- The index and the synonyms moved from `~/.local/state/opencode/` to the core-brain home,
+  `~/.config/core-brain/` (`$CORE_BRAIN_HOME` when set): the hub serves every client. `skill-gateway.mts`
+  exports `INDEX_FILE`, the one place the path is defined; `tools.mts`, `index.ts` and `skill-usage/report.mjs`
+  read it from there. The first `build` after the update writes the new file; the old one is no longer read.
+
 ## 1.0.0 — 2026-12-12
 
 First version, and the first tool registration in this house.

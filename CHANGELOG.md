@@ -5,6 +5,187 @@ Newest on top.
 
 ## [Unreleased]
 
+- **Skills train the search on their own questions, and new skills are onboarded in batches
+  (2026-12-25).** A skill folder may hold `search-questions.txt` (one question per line): when it first
+  appears or changes, Core Brain trains `skills_search` on it by itself, on the CPU, in the background.
+  The training steps are smaller (0.05 toward, 0.01 confirm, 0.02 away, 8 passes): measured on 535
+  questions over 1 to 10 passes, the old steps (0.2/0.05/0.1) peaked at 2 passes and then fell below no
+  training (71.8% at 10), the new ones rose to 77.4% (no training: 75.5%) and stayed there. Skills without
+  that file are installed after **one question** to the USER, asked through a **main session only** (never
+  a subagent) and repeated on every main message until it is answered. On «yes» the main session launches
+  a **background subagent** that takes 5 skills at a time through a shell command the notice carries
+  (`onboarding-cli.mts start` | `later` | `next` | `skip` | `status`; a shell command and not an MCP tool,
+  because a session that connected before the update never sees a new tool), with a pause between batches (`skillsOnboardingPauseSeconds`
+  in the plugin's `config.json`, default 60), while the main session shows the progress every 10%; a
+  worker quiet for 30 minutes is reported as stalled; skills that cannot be written are listed at the end;
+  a skill found only in `~/.claude/skills`, `~/.agents/skills` or `~/.codex/skills` is reported once. The
+  fixed wording, with the logo, is in the new skill `skill-onboarding`. State:
+  `~/.config/core-brain/skill-onboarding.json`.
+- **Core Brain logo (2026-12-25).** `docs/images/` holds the logo as `logo.svg` (vector, traced in
+  VectorCraft's Image Trace, Logo mode), `logo.webp` (raster, 1024 px), `logo.txt` (ASCII) and
+  `logo-color.txt` (ASCII with terminal colours). `install` and `update` open with it: in colour on a
+  terminal, plain text elsewhere or with `NO_COLOR`.
+- **`skills_search` finds skills by words and meaning (2026-12-25).** Each skill's vector is kept in
+  `~/.config/core-brain/skills.db` (SQLite) and recomputed only when the MD5 of its text changes, so a
+  restart does not run the model for every skill. Each skill's points mix its word score (30%, scaled
+  to the best word hit) with the cosine of its meaning (70%, core-brain's multilingual model), so an
+  exact name still wins and a question in other words or another language finds the skill too. Without
+  the model, the search falls back to words alone. Measured on 535 questions: the expected skill came
+  first 75.5% of the time (words alone 68.8%), and 44.9% for questions in other words (30.4%). Pinned
+  by `skill-gateway/test/vectors.selftest.mts`, now part of `check.sh`.
+- **The skill search can be trained (2026-12-25).** `learnSkill(question, correctSkill)` in
+  `skill-gateway/skill-vectors.mts` moves the right skill's vector toward the question (0.2 when it
+  lost, 0.05 when it already came first) and pushes the skill that wrongly won away (0.1). The learned
+  shift is stored in `skills.db` apart from the description's vector, so rewriting a description keeps
+  it. Pinned by `skill-gateway/test/learn.selftest.mts`, now part of `check.sh`.
+- **README: only skills in the `SKILL.md` standard are indexed (2026-12-25).** The skill gateway
+  section now states the standard: a folder named after the id, a `SKILL.md` with `name` and an English
+  `description` of what the skill does and when to use it, valid YAML.
+- **The skill index reads quoted descriptions and reports skills it cannot read (2026-12-25).** A
+  `description` written in YAML quotes (needed when the text holds `: `) is indexed without the quotes,
+  and `build` prints every skill folder it skips because it has no `SKILL.md`. Pinned by
+  `skill-gateway/test/index.selftest.mjs`, now part of `check.sh`. The `a-new-brain-storm` description
+  is quoted, so its header is valid YAML.
+- **Memory can be turned off per agent (2026-12-25).** A new `memory` key in an agent's row (default
+  `true`): with `memory: false` every memory op is refused, naming the agent, the automatic layer stays
+  off even when `inject` is `true`, and `who` reports it. Pinned by `test/memory-off.selftest.mjs`.
+- **An agent without global access reads only its own space (2026-12-25).** The read union used to
+  add every public agent's space even for an agent with `hasGlobalAccess: false`, against the access
+  matrix (private + no global access reads `agent_db` only); seen live when a test agent recalled a
+  public ORACLE memory. Memories and the episode timeline now follow the matrix, by default union and
+  by `from: "agent:<X>"`. Pinned by matrix row 20 and timeline TL2.b.
+- **The USER's message no longer stores learnings by default (2026-12-25).** On a clean base the
+  prompt hook stored a whole conversational message as a memory, so the step is off unless
+  `promptLearnings` is literally `true` in the config; the message is still the subject the next
+  block is searched by. Pinned by hooks scenario A2.d; the A2 scenarios run with the switch on.
+- **Compaction no longer stores learnings by default (2026-12-25).** The learnings a compaction
+  extracted from the discarded messages were measured not working, so the step is off unless
+  `compactionLearnings` is literally `true` in the config. The compaction still carries the memory
+  block. The switch reaches the service clients through `GET /memory/settings`. Pinned by hooks
+  scenario A3.d; A3.a runs with the switch on.
+- **Unused memories leave (2026-12-25).** A memory nobody changed nor marked useful for
+  `memoryMaxIdleDays` (config, 180 by default, `0` = keep all) is retired and moved to the history.
+  The sweep rides on `recall`, at most once an hour per engine, and works on the SQLite store.
+  Pinned by `test/unused.selftest.mjs`.
+- **Old memories need more than a close word (2026-12-25).** A query recall now halves a memory's
+  weight for every `memoryHalfLifeDays` (config, 30 by default, `0` = off) since its `updatedAt`, so
+  a word that matches pulls an old memory only when nothing fresher fits. Age counts in whole days; the
+  recall ranks four times `limit` before it cuts, so a fresh memory below the cut can come up. A hit
+  now carries `updatedAt`. `feedback useful` makes a memory current again (`updatedAt` = now);
+  `useless` leaves the date alone. `admin dedupe` no longer stamps today on the survivor: it keeps its
+  own date. Pinned by `test/recency.selftest.mjs`.
+- **`store` never writes a second copy (2026-12-25).** When the namespace already holds an active
+  memory with the same text (the key `admin dedupe` groups on: trimmed, single-spaced, lower case),
+  `store` writes nothing and returns that memory's id with `duplicate: true`. A retired twin does not
+  block a new store, and the same text in another namespace is its own memory. Measured on one base:
+  every compaction stored the same learnings again, because the plugin only compared the new text with
+  the agent's 100 most-used memories — 19,961 active memories, 2,715 different texts. Existing copies
+  are collapsed with `admin dedupe`. Pinned by `test/store-twin.selftest.mjs`; the suites that collapse
+  duplicates build them in place (`test/fixtures/legacy-twin.mjs`).
+- **Injection log removed (2026-12-25).** The `injectionLog` switch (`config.json` key, the
+  `CORE_BRAIN_INJECTION_LOG` variable, `Engine.injectionLog()` and its field in `GET /memory/settings`),
+  the `logs/injection.log` writer in `index.ts` and `tools/dev/injection-report.py` are gone. The log
+  had no "did it help" signal, so it could not train or measure the memory ranking; that comes from a
+  labelled training set instead. The context-block behaviour it observed (one recall per turn, the
+  same block on every step, a targeted query bringing its subject) is now checked through the block
+  itself in `test/context-block.selftest.mjs`; the opening-turn check (IJ9), which could only be seen
+  in the log, is dropped.
+- **Message log, always on (2026-12-24).** `~/.config/core-brain/logs/messages.jsonl` gets one line
+  per USER message — time, client, session and, in OpenCode, `subagent` when another agent opened the
+  session; never the text. It is the yardstick that turns the search and load logs into proportions
+  (a busier week is not a better one). Claude Code and Codex through their `UserPromptSubmit` hook on
+  the service, OpenCode through skill-gateway's `prompt` hook.
+- **Labs: features on trial behind one switch (2026-12-24).** `"labs"` in the core-brain config
+  (`~/.config/core-brain/config.json`) turns them on; it is off unless literally `true`, the installer
+  writes `"labs": false` when the key is missing, and it is read on every use (no restart).
+  `core-brain/labs.mts` reads it. The passive skill search is the first Labs feature.
+- **Passive skill search (2026-12-24, Labs).** Every USER message is compared by meaning with the skills'
+  descriptions (the multilingual model); the skills that fit (similarity at or above
+  `passiveSkillMinSimilarity`, 0.7 when absent; at most three) reach the agent as a `[skill-suggest]`
+  block ending with «Other skills can be found with skills_search.», without the agent asking. While
+  Labs is on, skill-usage's 30-minute reminder stays quiet: the suggestion replaces it. Claude Code and Codex get it
+  in the `UserPromptSubmit` answer of `/hook/claude/memory` and `/hook/codex/memory`; OpenCode through
+  skill-gateway's `prompt` and `context` hooks. Each message looked at is logged in
+  `~/.config/core-brain/logs/skill-passive.jsonl` — the whole message, the floor, and the three
+  closest skills with their similarity and `suggested`, so the floor can be checked against what was
+  said. New module: `skill-gateway/passive.mts`.
+- **The English-only models are gone (2026-12-24).** The `bge-small-en` embedder profile and the
+  ms-marco cross-encoder reranker (`CORE_BRAIN_RERANKER=ms-marco`) were removed from the code; the
+  multilingual model is the only embedder (`createBgeSmallEmbedder` → `createTransformersEmbedder`,
+  `BGE_SMALL_*` → `MULTILINGUAL_MODEL_ID`/`EMBED_*`). `CORE_BRAIN_EMBED_MODEL=bge-small-en` is now
+  refused like any unknown profile. The engine keeps the reranker seam (an injected `Reranker`); none
+  ships. The ms-marco model was English-only, trained on data licensed for non-commercial research,
+  and was never switched on.
+- **Two skill logs, one for searches and one for loads (2026-12-24),** in `~/.config/core-brain/logs/`. A failed
+  write never fails the tool.
+  - `skill-search.jsonl`: every `skills_search` — time, client (`opencode`, `claude`, `codex`, or `unknown` for
+    the bare `/mcp/skills` address), session when the client gives one, the query, and each hit's id and points.
+  - `skill-load.jsonl`: every skill loaded, whatever the tool — `skills_load` from the three clients, OpenCode's
+    own `skill` tool and Claude Code's own `Skill` tool. Claude Code's loads come from its PostToolUse hook, which
+    carries the session. It replaces skill-usage's `~/.local/state/opencode/skill-usage.jsonl`, which no longer
+    receives anything; `report.mjs` reads the new file.
+
+- **Codex uses the service's memory engine; its own copy is gone (2026-12-24).** `global/codex/adapters/core-brain`
+  was a copy of the engine frozen on 2026-11-18 that still wrote JSON files (`memories.json`, `vectors/`)
+  instead of `memory.db`, so Codex shared no memory with OpenCode and Claude Code. Now:
+  - `config.toml` gets `[mcp_servers.core-brain] url = "http://127.0.0.1:<port>/mcp/codex"` — the skill
+    tools and `core_memory` as the `codex` agent. The `core-brain-skills` section is removed on install.
+  - The memory hooks (`SessionStart`, `UserPromptSubmit`) run `~/.codex/hooks/core-brain/core-brain-hook.mjs <port>`,
+    which posts to the service's new `/hook/codex/memory` and fails open.
+  - The compaction handling moved unchanged into `mcp/codex-memory.mts`; `tests/codex-compaction.mjs` tests it there.
+  - `doctor` checks the hook file instead of `launch.mjs`.
+
+- **`tools/injection-report.py` moves to `tools/dev/` (2026-12-24),** with a README on how to turn the
+  injection log on. Developer tools; no installer copies them.
+
+- **`crapper`, `dryer`, `mutator` and the `clean-code-mode` skill leave core-brain (2026-12-24).** They
+  were a private layer's development tools and need Python; core-brain asks for none. Removed:
+  `global/opencode/tools/`, `global/codex/tools/` (an older copy) and `global/skills/clean-code-mode/`, with
+  the README credits that described them.
+
+- **The old installer is gone; `npx @oesc/core-brain` is the only one (2026-12-24).** Removed: `install.sh`,
+  `scripts/install_global.py`, `scripts/host_files.py`, `global/opencode/install-global.sh`,
+  `global/codex/install-global.sh`, and their tests (`tests/test_install.py`, `tests/codex-native-install.mjs`,
+  `tests/codex-context-native.mjs`). The agents and helpers of each CLI are written by `installer/agents.mjs`;
+  shell layers call it through the new `installer/host-files.mjs` (`--host`, `--target`, `--skip-list`,
+  `--dry-run`, `--show … --append …`), byte-for-byte the output of the old Python script.
+  `global/claude/install-global.sh` uses it too, so no installation path needs Python. The manuals
+  (`INSTALATION.md`, `README.md`, `UPDATE.md`, the plugin READMEs) show only the npm commands.
+- **`ORACLE_EXTENDED` leaves core-brain (2026-12-24).** It belongs to a private layer.
+
+- **Codex finds the skills through the hub (2026-12-24).** The core-brain MCP server gains a `/mcp/skills`
+  endpoint that serves only `skills_search`, `skills_load` and `skills_help`. Both installers register it in
+  Codex's `config.toml` as `[mcp_servers.core-brain-skills]` (`url = "http://127.0.0.1:<port>/mcp/skills"`), next
+  to Codex's own memory server, and the npm installer now installs the `core-brain-mcp` service (and the plugins
+  it runs) for Codex as well as for Claude Code; `doctor` checks it and `uninstall` removes it for both.
+
+- **New skill: `telescope` (2026-12-24).** Researches a subject at a declared level (`academic` or
+  `technical`) and writes one dated, confidence-scored report to `docs/temp/telescope-<slug>.md`. Donated from a
+  private repository and translated to English: the one-source label is now `single source`.
+
+- **One skills folder for every client: `global/skills` (2026-12-24).** The skills moved from
+  `global/opencode/skills` to `global/skills`, and `global/codex/skills` is gone (its copies were identical).
+  The installers (`npx @oesc/core-brain`, `scripts/install_global.py`) copy `global/skills` once, into
+  `~/.config/core-brain/skills` (`--skills-dir` changes it), whatever the clients; nothing is copied to
+  `~/.agents/skills` any more, so Codex no longer discovers the skills natively. The skill hub's public
+  default `sources` is `~/.config/core-brain/skills` (`DEFAULT_SKILLS_DIR` in `skill-gateway.mts`, also used
+  by `skill-usage`). The role prompts, the Codex ORACLE contract and `hosts/opencode.json` tell agents to use
+  `skills_search` and `skills_load` instead of reading a folder. `uninstall` removes the copied skills.
+
+- **The skill hub keeps its index in the core-brain home (2026-12-24).** `skills-index.json` and
+  `skills-synonyms.json` moved from `~/.local/state/opencode/` to `~/.config/core-brain/` (`$CORE_BRAIN_HOME`
+  when set), because the hub serves OpenCode, Codex and Claude Code alike. The path is defined once, in
+  `skill-gateway.mts`; the MCP tools, the OpenCode plugin and the usage report import it. Self-tests updated.
+
+- **Skills are written once for every client (2026-12-24).** The Codex copies of `a-new-brain-storm`,
+  `core-brain-create-memories`, `core-brain-memory` and `core-brain-session-end` carried their own
+  «Codex runtime contract» section and had drifted from the OpenCode copies. The Codex translation now lives
+  in one place, the runtime contract of `global/codex/rules/ORACLE.md` (new: `$name` invocation, OpenCode
+  tool names mean their Codex equivalents, inspect a child's artifacts before retrying, close finished
+  children, image inspection and browser authorization). `a-new-brain-storm` names the host's planning,
+  question and subagent tools instead of OpenCode's alone, and keeps its own rules (option 4 starts it, the
+  `scripts/` run only inside `docs/temp/brainstorm-<slug>/`, real instructions keep their precedence). The
+  Codex copies are now identical to the shared skills.
 - **The SECRETARY and ISOLATED agents left the public repository (2026-12-23).** Both are personal agents:
   their Codex rules (`global/codex/rules/SECRETARY*.md`, `global/codex/rules/ISOLATED.md`) were removed.
   `batman-and-robin` researches by itself in its research branch, bounded, keeping only a digest, instead of

@@ -966,6 +966,20 @@ function decayScopeFilter(scope?: ScoreDecayScope): { where: string; params: str
   return { where, params: list.map((name) => `agent:${name}`) };
 }
 
+/**
+ * Every memory nobody changed nor marked useful for `days` days is retired (USER, 2026-12-25).
+ * `updated_at` is ISO-8601, so the text comparison is the date comparison. Returns the count.
+ */
+export function retireUnused(root: string, days: number, nowMs = Date.now()): number {
+  if (!sqliteEnabled() || days <= 0) return 0;
+  const db = databaseFor(root);
+  const cutoff = new Date(nowMs - days * 86_400_000).toISOString();
+  const changed = db
+    .prepare("UPDATE memories SET retired_at = ? WHERE retired_at IS NULL AND updated_at < ?")
+    .run(new Date(nowMs).toISOString(), cutoff);
+  return Number(changed.changes ?? 0);
+}
+
 /** Everything at or below zero is retired (a negative left by a bug retires too). Returns the count. */
 export function retireExhausted(root: string): number {
   if (!sqliteEnabled()) return 0;

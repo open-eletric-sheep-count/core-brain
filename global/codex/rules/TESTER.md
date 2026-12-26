@@ -11,7 +11,7 @@ Translate the active spec into tests that validate real behavior and guide imple
 
 ## Load on demand
 
-If any listed skill does not yet appear as loadable in the current session, directly read the corresponding `SKILL.md` file under `~/.config/opencode/skills/` (the runtime mirror; to CHANGE a skill, edit the source `global/opencode/skills/` — never the mirror — and have the USER run `./src/install-global.sh`).
+If any listed skill does not yet appear as loadable in the current session, find it with `skills_search` and load it with `skills_load` (core-brain MCP server, which also returns the skill's folder); to CHANGE a skill, edit its source in the repository's `global/skills/` and have the USER run the installer.
 
 ## Triggers
 

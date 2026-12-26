@@ -1,7 +1,7 @@
 // The memory engine over HTTP, for the clients that no longer load it themselves (the OpenCode plugin,
 // Claude Code's hooks). Loopback only, like the rest of `http.mts`, which checks host and origin first.
 //
-//   GET  /memory/settings  → { policies, fallback, memoriesPerContext, memoryTestSet, injectionLog }
+//   GET  /memory/settings  → { policies, fallback, memoriesPerContext, compactionLearnings, promptLearnings, memoryTestSet }
 //   POST /memory/invoke    { agent, request } → { result } | { error }
 //
 // The agent's name comes from the client, which reads it from its own trusted session: the engine's
@@ -47,8 +47,9 @@ export async function memoryRoute(request: IncomingMessage, response: ServerResp
         policies: memory.policies(),
         fallback: memory.resolvePolicy("\u0000no-such-agent"),
         memoriesPerContext: memory.memoriesPerContext(),
+        compactionLearnings: memory.compactionLearnings(),
+        promptLearnings: memory.promptLearnings(),
         memoryTestSet: memory.memoryTestSet(),
-        injectionLog: memory.injectionLog(),
       });
     }
     if (request.url === "/memory/invoke" && request.method === "POST") {

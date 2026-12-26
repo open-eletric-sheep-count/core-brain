@@ -279,7 +279,7 @@ not published (`files`); `check.sh` does not run it.
 ## Install
 
 ```bash
-core-brain/global/opencode/install-global.sh
+npx @oesc/core-brain install --clients opencode
 ```
 
 Copies `global/opencode/.` into `~/.config/opencode/` (auto-discovery; no
@@ -339,7 +339,7 @@ After install, the file lives at
    ```
 
 3. **Install** — from the OESC repository root, run
-   `bash install.sh --host opencode`. The suite is installed under
+   `npx @oesc/core-brain install --clients opencode`. The suite is installed under
    `~/.config/opencode/` by default. See the root
    [installation guide](../../../../INSTALATION.md) for prerequisites and paths.
 

@@ -6,8 +6,8 @@
 #     13 rows, `7 PASS … 19 PASS`, same observables as before (plan D3: async).
 #   Suite B (test/search.selftest.mjs): the AC probe runner (plan §9) —
 #     semantic, fusion, fusion-verbose, rerank, isolation-hybrid, stale-index,
-#     reindex. The two weight-dependent probes (`rerank-real`, `offline`) are
-#     NOT run here; their AC commands set CORE_BRAIN_EMBEDDER=real explicitly.
+#     reindex. The weight-dependent probe (`offline`) is
+#     NOT run here; its AC command sets CORE_BRAIN_EMBEDDER=real explicitly.
 #   Suite C (test/hooks.selftest.mjs): the automatic layer (Fatia 2) —
 #     A1 context / A2 prompt / A3 compaction; A4 SKIP (UNKNOWN).
 #   Suite D (test/timeline.selftest.mjs): the episodic timeline (Fatia 3,
@@ -77,7 +77,7 @@ run_script() { # <script> <logfile> [args...]
 
 status=0
 
-# --- 5. Suite A: the 13-row isolation matrix ------------------------------
+# --- 5. Suite A: the 14-row isolation matrix ------------------------------
 MATRIX_LOG="$CORE_BRAIN_HOME/matrix.log"
 if ! run_script "$DIR/test/matrix.selftest.mjs" "$MATRIX_LOG"; then
   status=1
@@ -119,18 +119,17 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
-# --- 7b. Suite C2: the injection log (USER, 2026-12-03) ----------------------
-# `injectionLog` in config.json (off by default) records what the automatic layer carried — session,
-# agent, each memory with its scope and kind — and what it skipped. `CORE_BRAIN_INJECTION_LOG`
-# overrides the file. Own temp root, and it points CORE_BRAIN_HOME at it (rule 21).
-INJECTION_LOG="$CORE_BRAIN_HOME/injection.log"
-if ! run_script "$DIR/test/injection-log.selftest.mjs" "$INJECTION_LOG"; then
+# --- 7b. Suite C2: the automatic memory block -------------------------------
+# One turn carries the same block on every step; a targeted question brings its subject and a
+# nonsense one brings fewer. Own temp root, and it points CORE_BRAIN_HOME at it (rule 21).
+CONTEXT_BLOCK_LOG="$CORE_BRAIN_HOME/context-block.log"
+if ! run_script "$DIR/test/context-block.selftest.mjs" "$CONTEXT_BLOCK_LOG"; then
   status=1
 fi
-cat "$INJECTION_LOG"
+cat "$CONTEXT_BLOCK_LOG"
 
 if [ "$status" -ne 0 ]; then
-  echo "core-brain check.sh: injection log FAILED (see the log above)" >&2
+  echo "core-brain check.sh: context block FAILED (see the log above)" >&2
   exit "$status"
 fi
 
@@ -163,6 +162,110 @@ if [ "$status" -ne 0 ]; then
   echo "core-brain check.sh: dedupe FAILED (see the log above)" >&2
   exit "$status"
 fi
+
+# --- 10a. Suite F1: store refuses an active twin ----------------------------
+# Measured 2026-12-25: every compaction stored the same learnings again (19,961 active memories,
+# 2,715 different texts). The same text in the same namespace returns the existing memory.
+STORE_TWIN_LOG="$CORE_BRAIN_HOME/store-twin.log"
+if ! run_script "$DIR/test/store-twin.selftest.mjs" "$STORE_TWIN_LOG"; then
+  status=1
+fi
+cat "$STORE_TWIN_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: store-twin FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a2. Suite F1b: the age discount (USER, 2026-12-25) --------------------
+# A close word pulls an old memory only when it is recent: the weight halves every
+# memoryHalfLifeDays (30 by default); a memory marked useful is current again.
+RECENCY_LOG="$CORE_BRAIN_HOME/recency.log"
+if ! run_script "$DIR/test/recency.selftest.mjs" "$RECENCY_LOG"; then
+  status=1
+fi
+cat "$RECENCY_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: recency FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a3. Suite F1c: memories unused for memoryMaxIdleDays leave (USER, 2026-12-25) --
+# SQLite-only suite: it deletes CORE_BRAIN_STORE itself to force the production backend.
+UNUSED_LOG="$CORE_BRAIN_HOME/unused.log"
+if ! run_script "$DIR/test/unused.selftest.mjs" "$UNUSED_LOG"; then
+  status=1
+fi
+cat "$UNUSED_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: unused FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a4. Suite F1d: an agent with memory: false uses no memory (USER, 2026-12-25) --
+MEMORY_OFF_LOG="$CORE_BRAIN_HOME/memory-off.log"
+if ! run_script "$DIR/test/memory-off.selftest.mjs" "$MEMORY_OFF_LOG"; then
+  status=1
+fi
+cat "$MEMORY_OFF_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: memory-off FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a5. The skill index: quoted descriptions and folders without SKILL.md (USER, 2026-12-25) --
+SKILL_INDEX_LOG="$CORE_BRAIN_HOME/skill-index.log"
+if ! run_script "$DIR/../skill-gateway/test/index.selftest.mjs" "$SKILL_INDEX_LOG"; then
+  status=1
+fi
+cat "$SKILL_INDEX_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: skill-index FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a6. The active skill search by words and meaning, vectors in skills.db (USER, 2026-12-25) --
+SKILL_VECTORS_LOG="$CORE_BRAIN_HOME/skill-vectors.log"
+if ! run_script "$DIR/../skill-gateway/test/vectors.selftest.mts" "$SKILL_VECTORS_LOG"; then
+  status=1
+fi
+cat "$SKILL_VECTORS_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: skill-vectors FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a7. Training the active skill search (USER, 2026-12-25) --
+SKILL_LEARN_LOG="$CORE_BRAIN_HOME/skill-learn.log"
+if ! run_script "$DIR/../skill-gateway/test/learn.selftest.mts" "$SKILL_LEARN_LOG"; then
+  status=1
+fi
+cat "$SKILL_LEARN_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: skill-learn FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a8. Skills train on their own questions; onboarding notices (USER, 2026-12-25) --
+for name in auto-train onboarding; do
+  log="$CORE_BRAIN_HOME/skill-$name.log"
+  if ! run_script "$DIR/../skill-gateway/test/$name.selftest.mts" "$log"; then
+    status=1
+  fi
+  cat "$log"
+done
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: skill-auto-train or skill-onboarding FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
 
 # --- 10b. Suite F2: memories that say the same thing in DIFFERENT words ------
 # USER design (2026-11-20, item 6.1): the DREAM looks among the memories that already exist and
@@ -225,7 +328,7 @@ if [ "$status" -ne 0 ]; then
 fi
 
 # --- 11. Suite G: the embedding-model profiles ------------------------------
-# `CORE_BRAIN_EMBED_MODEL` picks the model; silence keeps bge-small; a typo is refused.
+# `CORE_BRAIN_EMBED_MODEL` picks the model; silence keeps the multilingual one; a typo is refused.
 PROFILE_LOG="$CORE_BRAIN_HOME/profile.log"
 if ! run_script "$DIR/test/embedder-profile.selftest.mjs" "$PROFILE_LOG"; then
   status=1
@@ -277,4 +380,14 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
-echo "core-brain check.sh: matrix 13/13 + probes + hooks + timeline + dedupe + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions + help (CORE_BRAIN_HOME cleaned up)"
+# --- 14. The service's own suites (mcp/check.sh): routes, Claude and Codex hooks, engine scenarios ---
+# Run with the environment it expects, not the JSON one exported above for the suites here.
+MCP_LOG="$CORE_BRAIN_HOME/mcp-check.log"
+if ! env -u CORE_BRAIN_STORE -u CORE_BRAIN_HOME bash "$DIR/mcp/check.sh" > "$MCP_LOG" 2>&1; then
+  cat "$MCP_LOG"
+  echo "core-brain check.sh: mcp FAILED (see the log above)" >&2
+  exit 1
+fi
+tail -n 3 "$MCP_LOG"
+
+echo "core-brain check.sh: matrix 14/14 + probes + hooks + timeline + dedupe + store-twin + recency + unused + memory-off + skill-index + skill-vectors + skill-learn + skill-auto-train + skill-onboarding + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions + help + mcp (CORE_BRAIN_HOME cleaned up)"

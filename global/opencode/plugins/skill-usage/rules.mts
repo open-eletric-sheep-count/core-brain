@@ -2,18 +2,44 @@
 // skills are searchable. The OpenCode plugin (`index.ts`) and the core-brain MCP server, which Claude
 // Code calls after every tool, both use this file; each keeps only how it hears and how it speaks.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { labsEnabled } from "../core-brain/labs.mts";
+import { DEFAULT_SKILLS_DIR, INDEX_FILE, logSkillLoad } from "../skill-gateway/skill-gateway.mts";
 
 export const STATE_DIR = join(homedir(), ".local", "state", "opencode");
-const USAGE_FILE = join(STATE_DIR, "skill-usage.jsonl");
 /** The switch lives in the plugin's own folder, beside the code it turns on and off. */
 const CONFIG_FILE = join(dirname(fileURLToPath(import.meta.url)), "config.json");
 
+/**
+ * The skills that exist: the gateway's index first, the folder second. The skills live in the
+ * repositories, not in one folder of the home, so the folder alone answers «none» (2026-12-24).
+ */
+export function knownSkills(skillsDir: string = DEFAULT_SKILLS_DIR): string[] {
+  try {
+    if (existsSync(INDEX_FILE)) {
+      const index = JSON.parse(readFileSync(INDEX_FILE, "utf8"));
+      const ids = (index.skills ?? []).map((skill: { id?: string }) => skill.id).filter(Boolean);
+      if (ids.length > 0) return ids;
+    }
+  } catch {
+    // fall through to the folder
+  }
+  if (!existsSync(skillsDir)) return [];
+  return readdirSync(skillsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+}
+
 export const REMINDER_TEXT = "[skill-usage] Skills are searchable — call skills_search before loading one.";
 export const REMINDER_OPTIONS = { afterMinutes: 30, activeMinutes: 10 };
+
+/** With Labs on, the passive search suggests skills by subject, so the timed reminder stays quiet (USER, 2026-12-24). */
+export function timedReminderOn(): boolean {
+  return !labsEnabled();
+}
 
 /**
  * Whether the USER wants the diary. ON by default (his suggestion, 2026-12-12): knowing what is used
@@ -45,15 +71,12 @@ export function ensureState(): void {
   if (!existsSync(STATE_DIR)) mkdirSync(STATE_DIR, { recursive: true });
 }
 
-function record(skill: string, session: string): void {
-  try {
-    ensureState();
-    const line = JSON.stringify({ at: new Date().toISOString(), session, skill });
-    appendFileSync(USAGE_FILE, line + "\n");
-  } catch {
-    // The record is a diary, never a gate.
-  }
+/** A load enters the hub's load log (skill-gateway's LOAD_LOG), whatever tool made it. */
+function record(load: Load, session: string): void {
+  if (load.skill && enabled()) logSkillLoad({ ...load, session });
 }
+
+export interface Load { skill: string; client: string; via: string }
 
 export interface Clock {
   lastActivity: number;
@@ -86,7 +109,7 @@ export function shouldRemind(
 export const clocks = new Map<string, Clock>();
 
 /** Notes one tool call of a session: a search or a load resets its clock, and `loaded` enters the diary. */
-export function noteToolUse(session: string, call: { usesSkills: boolean; loaded?: string }, now = Date.now()): Clock {
+export function noteToolUse(session: string, call: { usesSkills: boolean; loaded?: Load }, now = Date.now()): Clock {
   let clock = clocks.get(session);
   if (!clock) clocks.set(session, (clock = { lastActivity: now, lastSkillUse: now, lastReminder: 0 }));
   clock.lastActivity = now;
@@ -105,13 +128,13 @@ export function onClaudeHook(input: any, now = Date.now()): object {
   if (!session || input.hook_event_name !== "PostToolUse" || !enabled()) return {};
   const tool = String(input.tool_name ?? "").split("__").pop()?.toLowerCase() ?? "";
   const loads = tool === "skill" || tool === "skills_load";
+  const loaded = loads ? { skill: skillName(input.tool_input), client: "claude", via: tool === "skill" ? "Skill" : "skills_load" } : undefined;
   if (input.agent_id) {
-    if (loads) record(skillName(input.tool_input), session);
+    if (loaded) record(loaded, session);
     return {};
   }
-  const loaded = loads ? skillName(input.tool_input) : "";
   const clock = noteToolUse(session, { usesSkills: loads || tool === "skills_search", loaded }, now);
-  if (!shouldRemind(clock, now, REMINDER_OPTIONS)) return {};
+  if (!timedReminderOn() || !shouldRemind(clock, now, REMINDER_OPTIONS)) return {};
   clock.lastReminder = now;
   return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: REMINDER_TEXT } };
 }

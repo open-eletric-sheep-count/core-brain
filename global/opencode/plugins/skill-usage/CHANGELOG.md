@@ -1,5 +1,11 @@
 # skill-usage — changelog
 
+## Unreleased — 2026-12-24
+
+**Fixed:** «first seen» is recorded again. It listed only the folder `~/.config/core-brain/skills`, which
+is empty when the skills live in the repositories; it now reads the skill hub's index first, like the
+report (`knownSkills()` in `rules.mts`, shared by both).
+
 ## 1.2.0 — 2026-12-19
 
 **Claude Code too:** the diary and the reminder moved to `rules.mts`, used by the OpenCode plugin and by

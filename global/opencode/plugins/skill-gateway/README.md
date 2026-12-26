@@ -36,7 +36,54 @@ there instead of carrying its own timer. The entry looks like this:
 
 A `script` schedule runs the command on this machine and opens **no session**: a rescan of a folder has
 no business costing an agent. The index file is
-`~/.local/state/opencode/skills-index.json`.
+`~/.config/core-brain/skills-index.json` (`$CORE_BRAIN_HOME/skills-index.json` when that variable is set),
+next to the synonyms it learns, `skills-synonyms.json`: the hub serves every client, so its state lives in
+the core-brain home, not in one client's folder.
+
+## The three measurement logs (always on)
+
+In `~/.config/core-brain/logs/`, one JSON line per event, written by every client (OpenCode, Claude
+Code, Codex). A failed write never fails anything.
+
+| file | one line per | fields |
+|---|---|---|
+| `messages.jsonl` | USER message | `at`, `client`, `session`, `subagent` (OpenCode, when another agent opened the session) — never the text |
+| `skill-search.jsonl` | `skills_search` call | `at`, `client`, `session`, `query`, `hits` (id and points) |
+| `skill-load.jsonl` | skill loaded, by any tool | `at`, `client`, `session`, `skill`, `via` (`skills_load`, `skill`, `Skill`), `found` |
+
+`messages.jsonl` is the yardstick: a busier week has more searches and loads for no other reason, so
+the other two are compared per message or per session (e.g. loads per 100 messages, share of sessions
+with a load).
+
+## Passive search: skills suggested without asking (Labs)
+
+A **Labs** feature: it runs only when the core-brain config (`~/.config/core-brain/config.json`) has
+`"labs": true`, and it is off by default (see the core-brain README, «Labs»). With Labs off nothing
+below happens: no suggestion, no log, no vectors built.
+
+Every USER message is compared, by meaning, with every skill's description, using core-brain's
+multilingual model (`passive.mts`). When a skill is close enough (similarity at or above
+`passiveSkillMinSimilarity` in the core-brain config, 0.7 when absent; at most three), the agent
+receives, beside the message:
+
+```
+[skill-suggest] Skills that may fit this message (load one with skills_load if it does):
+- review-animations — Reviews animation and motion code against a high craft bar …
+Other skills can be found with skills_search.
+```
+
+With Labs on, this replaces skill-usage's 30-minute reminder, which stays quiet: the reminder comes
+when a skill fits, not when the clock says so.
+
+Nothing close enough means nothing is added. It reaches Claude Code and Codex through the
+`UserPromptSubmit` hook the core-brain service already answers (`/hook/claude/memory`,
+`/hook/codex/memory`), and OpenCode through the plugin's `prompt` and `context` hooks. The skills'
+vectors are built when the service or plugin starts and rebuilt when the index changes; until they
+exist, no suggestion is made. Each message looked at becomes one line in
+`~/.config/core-brain/logs/skill-passive.jsonl`: time, client, session, the **whole message**, the
+floor in force, and the **three closest skills** with their similarity and `suggested` (true when it
+reached the floor). The skills below the floor are kept on purpose: reading the message beside them is
+how the floor is checked (about 2.5 MB a week on the author's machine). A failure never touches the message: it only means no suggestion.
 
 ## Install
 
@@ -53,7 +100,7 @@ seconds costs a few milliseconds.
 
 ```json
 {
-  "sources": ["~/.config/opencode/skills"],
+  "sources": ["~/.config/core-brain/skills"],
   "intervalSeconds": 30
 }
 ```
@@ -76,7 +123,7 @@ directory:
 
 ```json
 {
-  "sources": ["~/.config/skills", "~/.config/opencode/skills"],
+  "sources": ["~/.config/skills", "~/.config/core-brain/skills"],
   "intervalSeconds": 30
 }
 ```

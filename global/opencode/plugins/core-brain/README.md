@@ -4,7 +4,7 @@ Per-agent memory isolation for OpenCode V2: **one tool** (`core_memory`), a
 **private namespace per agent**, and an **optional shared global namespace** —
 driven entirely by a small `config.json`. Real per-namespace vector storage and
 hybrid retrieval (BM25 + vector, fused by RRF) with a real semantic embedder
-(`Xenova/bge-small-en-v1.5`); the Node engine runtime is provisioned once,
+(`Xenova/paraphrase-multilingual-MiniLM-L12-v2`); the Node engine runtime is provisioned once,
 outside the plugin tree. See [Engine](#engine--hybrid-retrieval) and
 [`INSTALACAO.md`](INSTALACAO.md).
 
@@ -72,6 +72,7 @@ instead of being refused.
 | `name` | string | yes | Unique, filename-safe identifier. It maps directly to the agent's isolated namespace (`agents/<name>/`, `vectors/<name>/`). |
 | `hasGlobalAccess` | boolean | no (default `true`) | Whether this agent may read and write the shared `global` namespace. |
 | `private` | boolean | no (default `false`) | Whether this agent's own namespace is closed to every other agent. |
+| `memory` | boolean | no (default `true`) | `false` turns memory off for this agent: every memory op (`store`, `recall`, `forget`, `feedback`, `episode`, `timeline`, `dream`) is refused and the automatic layer stays off even with `inject: true`; `who` still answers. |
 
 ### Top-level keys
 
@@ -81,7 +82,6 @@ instead of being refused.
 | `crontab` | object | absent | `{ "configFile": "<path>" }`: the install's own schedules file, which replaces the `crontab` plugin's and is the one the `crontab_*` tools edit. |
 | `memoriesPerContext` | number | `5` | How many memories the automatic block carries from each half (global, then the agent's own). `0` = no block. |
 | `memoryMaxChars` | number | `650` | Ceiling for one memory's text; a longer one is refused, never truncated. |
-| `injectionLog` | boolean | `false` | When true, every automatic injection appends what it carried — session, agent, and each memory with its scope (`global`/`agent`) and kind (`meta.type`) — to `<data root>/logs/injection.log`, and also records the sessions that received nothing and why (`not-opted-in`, `memoriesPerContext=0`, `recall-failed`, `no-match`, `unchanged`). Each header names what the block was searched by — `query="<first 100 chars, secrets redacted>"`, or `query=none note=cold-start` for a session's opening turn, which is chosen by ranking. The host fires the hook once per model step: the turn's block is recalled and logged once (`inject`), and each later step of the same turn writes one `carry ... note=same-turn` line. `CORE_BRAIN_INJECTION_LOG` overrides the file for one run, because an install rewrites `config.json` from the model. |
 | `scoreDecay` | object | absent | Which spaces lose the nightly point at the end of each dream (a memory at `0` is retired). `global` (boolean, default `true`) switches the shared space; `include` (agent names) makes ONLY those agents decay; `exclude` (agent names) makes every agent decay EXCEPT those. Filling both lists is invalid (see below). Absent key = every space decays, the behaviour before the key existed. Example — only the global space and ORACLE: `"scoreDecay": { "global": true, "include": ["ORACLE"] }`. |
 
 **Precedence** (first existing file wins):
@@ -247,18 +247,19 @@ record written by v0.1.0 carries neither and still reads as **active** (no
 
 ## Engine — hybrid retrieval
 
-### Real embedder — `Xenova/bge-small-en-v1.5`
+### Real embedder — `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 
-The active embedder is the real sentence-transformer `Xenova/bge-small-en-v1.5`,
-loaded through `@huggingface/transformers@4.3.0`:
+The active embedder is the multilingual sentence-transformer
+`Xenova/paraphrase-multilingual-MiniLM-L12-v2` (about 50 languages, Apache-2.0), loaded through
+`@huggingface/transformers@4.3.0`:
 
 | | |
 |---|---|
-| Model id | `Xenova/bge-small-en-v1.5` |
+| Model id | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` |
 | Dimension | **384** |
-| Pooling | **`cls`** (not `mean`) |
+| Pooling | **`mean`** |
 | dtype | `fp32` |
-| ONNX artifact (download) | **133,093,490 B** (`onnx/model.onnx`, measured) |
+| ONNX artifact (download) | **470,268,510 B** (`onnx/model.onnx`, measured 2026-12-24) |
 | Weights cache | `~/.config/core-brain/models` (override `CORE_BRAIN_MODELS_DIR`, alias `CORE_BRAIN_MODELS`) |
 | Runtime | `~/.config/core-brain/runtime` (override `CORE_BRAIN_RUNTIME_DIR`; provisioned by `install-runtime.sh`) |
 
@@ -297,19 +298,20 @@ not hidden — they exist to satisfy AC1, the semantic probe):
 the raw `legs` (`{ bm25, vector }`) so an external caller can recompute the
 fusion.
 
-### Reranker — OFF by default
+### Reranker — none shipped
 
-An optional cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2`, dtype `q8`, head
-`topK = 50`) can reorder the RRF result. It is **off by default** — turn it on
-with `CORE_BRAIN_RERANKER=ms-marco` (or by injecting a `Reranker`). A reranker
-failure never reorders silently: it returns the RRF order unchanged, reports
-`reranked: 0` and sets `mode: "hybrid-degraded"`.
+The engine keeps a reranker seam: an injected `Reranker` reorders the head of the RRF result
+(`topK = 50`). No reranker ships: the ms-marco cross-encoder was removed on 2026-12-24 (English-only,
+trained on data licensed for non-commercial research, never switched on). A reranker failure never
+reorders silently: it returns the RRF order unchanged, reports `reranked: 0` and sets
+`mode: "hybrid-degraded"`.
 
 ### Known bound — the literal AC1 criterion is a declared spec defect (not demonstrated)
 
 AC1 asks the engine to rank a **no-shared-word paraphrase above a lexical decoy**
 (a record that shares words but is about a different thing). With the **real**
-embedder (`Xenova/bge-small-en-v1.5`, pooling `cls`) that literal criterion is
+embedder (measured 2026-10 with `Xenova/bge-small-en-v1.5`, the English model removed on
+2026-12-24) that literal criterion is
 **not demonstrable**, and it is recorded here as a **declared spec defect — not a
 resolved behaviour**:
 
@@ -323,9 +325,8 @@ resolved behaviour**:
   outranks one that appears in a single leg. As long as the decoy clears the
   floor it sits in both legs (`1/61` BM25 + `1/(61+r)` vector), which is strictly
   more than the `1/61` a vector-only paraphrase can score.
-- **The reranker does not correct this.** Measured with
-  `CORE_BRAIN_RERANKER=ms-marco` (weights downloaded), the order is unchanged and
-  the decoy stays at rank 0.
+- **The ms-marco reranker did not correct this** (measured before it was removed): the order was
+  unchanged and the decoy stayed at rank 0.
 
 The offline fixture probe (`--probe semantic`, fixture embedder) stays green
 because the fixture is a **designed double**; the **real** run fails. What *is*
@@ -353,8 +354,8 @@ is a single measured value.
 | Component | Command | Value |
 |---|---|---|
 | Engine runtime dir | `du -sb "$CORE_BRAIN_RUNTIME_DIR"` | **767,972,854 B** (`~/.config/core-brain/runtime` — `@huggingface/transformers@4.3.0` and its closure; `du -sb`, measured 2026-10-04) |
-| Model weights dir | `du -sb "$CORE_BRAIN_MODELS_DIR"` | **157,662,896 B** (`~/.config/core-brain/models` — the `bge-small-en-v1.5` embedder **and** the `ms-marco` reranker; `du -sb`, measured 2026-10-04) |
-| `bge-small` fp32 `onnx/model.onnx` (download) | measured artifact | **133,093,490 B** |
+| Model weights dir | `du -sb "$CORE_BRAIN_MODELS_DIR"` | **487,352,805 B** (`~/.config/core-brain/models` — the multilingual embedder only; `du -sb`, measured 2026-12-24) |
+| multilingual fp32 `onnx/model.onnx` (download) | measured artifact | **470,268,510 B** |
 | `onnxruntime-node` prune (linux/x64 only) | `du -sb` before/after on a copy | **254,789,872 B saved** (574,221,664 B → 319,431,792 B; Fatia 0 / B3 measurement, reproduced by `prune-runtime.sh`) |
 | Weights inside the plugin tree | `find … -name '*.onnx' \| wc -l` | **0** (by design: runtime and weights live under `~/.config/core-brain/`) |
 
@@ -405,14 +406,13 @@ record is never a candidate again.
 ### Choosing the embedding model
 
 `config.json` accepts a top-level `"embedModel"` (data, so the running plugin picks it up on restart);
-`CORE_BRAIN_EMBED_MODEL` overrides it. The default is `bge-small-en` — silence changes nothing.
+`CORE_BRAIN_EMBED_MODEL` overrides it. The default is `multilingual-minilm`; an unknown name is refused.
 
 | profile | model | dim | pooling |
 |---|---|---|---|
-| `bge-small-en` (default) | `Xenova/bge-small-en-v1.5` | 384 | cls |
-| `multilingual-minilm` | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` | 384 | mean |
+| `multilingual-minilm` (default) | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` | 384 | mean |
 
-The two models live side by side in the cache — nothing is removed. Swapping the model makes every
+The English-only `bge-small-en` profile was removed on 2026-12-24. Swapping the model makes every
 index stale (`STALE_INDEX`) by design: rebuild with `node mcp/admin-cli.js reindex`.
 
 
@@ -441,12 +441,12 @@ single read it offers, and it is explicitly a global-namespace view.
 
 **In v1:** per-agent isolated namespaces plus the shared global namespace; the
 authorizer and the error shapes above; real atomic JSON persistence; the **real
-semantic embedder** (`Xenova/bge-small-en-v1.5`, `dim 384`, `cls` pooling,
+semantic embedder** (`Xenova/paraphrase-multilingual-MiniLM-L12-v2`, `dim 384`, `mean` pooling,
 `fp32`) loaded from the provisioned runtime; **hybrid retrieval** (BM25 + vector)
 fused by **RRF** (`k = 60`) with the `MIN_VECTOR_SIMILARITY = 0.05` admission
 floor and a deterministic cosine tie-break; the **stamped index** with the
-`STALE_INDEX` refusal and an idempotent `reindex`; an **off-by-default**
-cross-encoder reranker; one tool; an **inert** `prompt` hook that only records
+`STALE_INDEX` refusal and an idempotent `reindex`; a reranker seam (none
+shipped); one tool; an **inert** `prompt` hook that only records
 the active agent for debug logging (it never edits the user's prompt and never
 injects into the system block); **no** `compaction` hook; and **tools-only**
 behaviour, so an agent that is not listed in the config gets the default policy
@@ -485,7 +485,7 @@ Measured on a live OpenCode V2 install (Node v24.15.0), not simulated:
 - persistence confirmed under `~/.config/core-brain/`: `global/memories.json`,
   `agents/<name>/memories.json`, `vectors/<ns>/index.json`, the latter stamped
   `{ embedder, dim, revision, vectors }`. The offline fixture path stamps
-  `hash-ngram-v1` / `dim 256`; the real `Xenova/bge-small-en-v1.5` stamp
+  `hash-ngram-v1` / `dim 256`; the real model's stamp
   (`dim 384`) is **PENDENTE — runtime not provisioned** (see
   [Engine](#engine--hybrid-retrieval));
 

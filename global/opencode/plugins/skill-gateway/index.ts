@@ -11,7 +11,10 @@
 // before this file; the first session that calls `skills_search` proves it.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { findSkills, skillEffect } from "./skill-gateway.mts";
+import { findSkills, INDEX_FILE, logMessage, logSkillLoad, logSkillSearch, skillEffect } from "./skill-gateway.mts";
+import { searchSkills } from "./skill-vectors.mts";
+import { passiveSuggestion, SUGGESTION_MARKER, warmPassiveSearch } from "./passive.mts";
+import { NOTICE_MARKER, onboardingNotice } from "./skill-onboarding.mts";
 
 const VERSION = "1.1.0";
 
@@ -76,7 +79,7 @@ the only way a skill's rules reach a session.`,
 
 Built from the folders in \`config.json\` (\`sources\`, first folder wins) and refreshed by the
 \`crontab\` plugin — a \`type: "script"\` schedule runs \`node skill-gateway.mts build\` every 30 seconds,
-so no watcher lives here. The file is \`~/.local/state/opencode/skills-index.json\`; the synonyms taken
+so no watcher lives here. The file is \`~/.config/core-brain/skills-index.json\` (\`$CORE_BRAIN_HOME\` when set); the synonyms taken
 from the system thesaurus sit beside it, in \`skills-synonyms.json\`.
 
 Nothing leaves the machine, and the index is never shipped: it is derived from the skills that exist.`,
@@ -93,6 +96,12 @@ function loadSkill(id: string) {
   return undefined;
 }
 
+interface SessionHookEvent {
+  readonly sessionID?: unknown;
+  readonly prompt?: unknown;
+  readonly system?: unknown;
+}
+
 interface ToolContextLike {
   tool?: {
     transform: (editor: (tools: {
@@ -100,7 +109,10 @@ interface ToolContextLike {
     }) => void) => Promise<unknown>;
   };
   agent?: { get?: (input: { agentID: string }) => Promise<unknown> };
-  session?: { get?: (input: { sessionID: string }) => Promise<unknown> };
+  session?: {
+    get?: (input: { sessionID: string }) => Promise<unknown>;
+    hook?: (name: string, handler: (event: SessionHookEvent) => Promise<void>) => Promise<{ dispose?: () => unknown }>;
+  };
   skill?: {
     transform: (editor: (skills: {
       list: () => readonly { id: string }[];
@@ -124,8 +136,7 @@ interface ToolContextLike {
  */
 function offeredSkills(): { id: string; name: string; description: string; path: string; content: string }[] {
   try {
-    const indexFile = `${process.env.HOME ?? ""}/.local/state/opencode/skills-index.json`;
-    const parsed = JSON.parse(readFileSync(indexFile, "utf8"));
+    const parsed = JSON.parse(readFileSync(INDEX_FILE, "utf8"));
     const rows = (parsed.skills ?? []) as { id: string; name: string; description: string; path: string }[];
     return rows.map((row) => ({
       id: row.id,
@@ -214,23 +225,24 @@ export default {
       });
     }
 
-    if (ctx.tool?.transform === undefined) return () => {};
+    if (ctx.tool?.transform === undefined) {
+      const disposers = await registerMessageHooks(ctx);
+      return () => disposers.forEach((dispose) => dispose());
+    }
 
     // The index is rebuilt every 30 seconds by the crontab; a skill added to a folder must reach the
     // model list without restarting OpenCode (USER, 2026-12-14: «uma skill nova nunca entra na lista»).
     // A small timer compares the index file's stamp and reloads the skill domain when it moved.
     let lastStamp = "";
     try {
-      const file = `${process.env.HOME ?? ""}/.local/state/opencode/skills-index.json`;
-      lastStamp = existsSync(file) ? String(statSync(file).mtimeMs) : "";
+      lastStamp = existsSync(INDEX_FILE) ? String(statSync(INDEX_FILE).mtimeMs) : "";
     } catch {
       lastStamp = "";
     }
     const watcher = setInterval(async () => {
       try {
-        const file = `${process.env.HOME ?? ""}/.local/state/opencode/skills-index.json`;
-        if (!existsSync(file)) return;
-        const stamp = String(statSync(file).mtimeMs);
+        if (!existsSync(INDEX_FILE)) return;
+        const stamp = String(statSync(INDEX_FILE).mtimeMs);
         if (stamp === lastStamp) return;
         lastStamp = stamp;
         if (ctx.skill?.reload !== undefined) await ctx.skill.reload();
@@ -254,7 +266,8 @@ export default {
         },
         execute: async (input: { query?: string; limit?: number }, context?: CallContext) => {
           const visible = await visibleFor(ctx, context);
-          const found = findSkills(input?.query ?? "", input?.limit ?? 5, visible);
+          const found = await searchSkills(input?.query ?? "", input?.limit ?? 5, visible);
+          logSkillSearch({ client: "opencode", session: context?.sessionID, query: input?.query ?? "", hits: found });
           if (found.length === 0) return text(`nothing matches "${input?.query ?? ""}" — run help index`);
           // Name, description and path — the same description the agent used to receive straight from
           // the skill list, now only for the ones that fit, plus where the file lives (USER, 2026-12-12).
@@ -283,6 +296,7 @@ export default {
           // not exist: the answer must not confirm that it is there, nor where.
           const visible = await visibleFor(ctx, context);
           const skill = loadSkill(id);
+          logSkillLoad({ client: "opencode", session: context?.sessionID, skill: id, via: "skills_load", found: Boolean(skill && visible(skill.id)) });
           if (!skill || !visible(skill.id)) return text(`no skill called "${id}" — run help index`);
           return text(`${skill.id}\n${skill.path}\n\n${skill.description}`);
         },
@@ -303,6 +317,67 @@ export default {
       });
     });
 
-    return () => {};
+    const disposers = await registerMessageHooks(ctx);
+    return () => {
+      for (const dispose of disposers) void Promise.resolve(dispose()).catch(() => {});
+    };
   },
 };
+
+/** Whether the session was opened by another agent (a subagent), read from its `parentID`. */
+async function isSubagentSession(ctx: ToolContextLike, session: string): Promise<boolean> {
+  try {
+    const info = (await ctx.session?.get?.({ sessionID: session })) as { parentID?: unknown } | undefined;
+    return Boolean(info?.parentID);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every message in OpenCode: the `prompt` hook logs it (always) and works out the passive
+ * suggestion (Labs only); the `context` hook that follows puts the suggestion in the system parts,
+ * replacing the last one.
+ */
+async function registerMessageHooks(ctx: ToolContextLike): Promise<Array<() => unknown>> {
+  if (typeof ctx.session?.hook !== "function") return [];
+  warmPassiveSearch();
+  const pending = new Map<string, string>();
+  const onPrompt = async (event: SessionHookEvent) => {
+    const session = typeof event?.sessionID === "string" ? event.sessionID : "";
+    const text = (event?.prompt as { text?: unknown } | undefined)?.text;
+    if (!session || typeof text !== "string") return;
+    const subagent = await isSubagentSession(ctx, session);
+    logMessage({ client: "opencode", session, ...(subagent ? { subagent: true } : {}) });
+    const parts = [await passiveSuggestion({ text, client: "opencode", session }), onboardingNotice({ session, main: !subagent })];
+    pending.set(session, parts.filter(Boolean).join("\n\n"));
+  };
+  const onContext = async (event: SessionHookEvent) => {
+    const session = typeof event?.sessionID === "string" ? event.sessionID : "";
+    const system = event?.system;
+    if (!session || !Array.isArray(system) || !pending.has(session)) return;
+    const block = pending.get(session) ?? "";
+    pending.delete(session);
+    for (const marker of [SUGGESTION_MARKER, NOTICE_MARKER]) {
+      const at = system.findIndex((part) => String((part as { text?: unknown })?.text ?? "").startsWith(marker));
+      if (at !== -1) system.splice(at, 1);
+    }
+    if (block) system.push({ type: "text", text: block });
+  };
+  const disposers: Array<() => unknown> = [];
+  for (const [name, handler] of [["prompt", onPrompt], ["context", onContext]] as const) {
+    try {
+      const registration = await ctx.session.hook.call(ctx.session, name, async (event) => {
+        try {
+          await handler(event);
+        } catch (error) {
+          console.error(`[skill-passive] ${name} hook failed: ${(error as Error)?.message ?? error}`);
+        }
+      });
+      disposers.push(() => registration?.dispose?.());
+    } catch (error) {
+      console.error(`[skill-passive] ${name} hook not registered: ${(error as Error)?.message ?? error}`);
+    }
+  }
+  return disposers;
+}

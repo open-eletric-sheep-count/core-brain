@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createFixtureEmbedder, FIXTURE_DIR } from "./fixtures/embedder.mjs";
+import { storeLegacyTwin } from "./fixtures/legacy-twin.mjs";
 
 const ROOT = mkdtempSync(join(tmpdir(), "corebrain-dedupe-"));
 process.env.CORE_BRAIN_HOME = ROOT;
@@ -50,8 +51,8 @@ const check = (name, ok, detail) => {
 // ---------------------------------------------------------------------------
 const SAME = "The Jarvis key lives in ~/.config/jarvis-client/config.json.";
 const first = await engine.invoke("CB_ALPHA", { op: "store", text: SAME });
-const second = await engine.invoke("CB_ALPHA", { op: "store", text: `  ${SAME.toUpperCase()}  ` });
-const third = await engine.invoke("CB_ALPHA", { op: "store", text: SAME.replace(" ", "  ") });
+const second = await storeLegacyTwin(engine, "CB_ALPHA", MEMORIES, `  ${SAME.toUpperCase()}  `);
+const third = await storeLegacyTwin(engine, "CB_ALPHA", MEMORIES, SAME.replace(" ", "  "));
 await engine.invoke("CB_ALPHA", { op: "store", text: "The Ravenloft glossary has 17 terms." });
 
 // Give the copies different weights, so "reinforce" has something measurable to do.

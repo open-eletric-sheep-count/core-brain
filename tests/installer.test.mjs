@@ -39,7 +39,13 @@ test("installing for the three clients keeps every setting of the user and recor
     assert.deepEqual(Object.keys(opencode.mcp.servers), ["other", "core-brain"]);
     const toml = readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
     assert.match(toml, /\[mcp_servers\.other\]\ncommand = "other"/);
-    assert.match(toml, /\[mcp_servers\.core-brain\]/);
+    assert.match(toml, /\[mcp_servers\.core-brain\]\nurl = "http:\/\/127\.0\.0\.1:7130\/mcp\/codex"/);
+    assert.doesNotMatch(toml, /core-brain-skills/);
+    assert.ok(!existsSync(path.join(home, ".codex", "adapters", "core-brain")));
+    const codexHooks = json(path.join(home, ".codex", "hooks.json")).hooks;
+    assert.match(codexHooks.UserPromptSubmit.at(-1).hooks[0].command, /core-brain-hook\.mjs 7130$/);
+    assert.ok(existsSync(path.join(home, ".config", "core-brain", "skills", "telescope", "SKILL.md")));
+    assert.ok(!existsSync(path.join(home, ".agents", "skills")));
     const settings = json(path.join(home, ".claude", "settings.json"));
     assert.equal(settings.theme, "dark");
     assert.ok(settings.hooks.PostToolUse.some((group) => group.hooks[0].command === "mine.sh"));
@@ -97,4 +103,16 @@ test("the service starts the core-brain server the way Linux and macOS start a u
   assert.equal(mac.file, path.join("/Users/u", "Library", "LaunchAgents", "org.oesc.core-brain-mcp.plist"));
   assert.match(mac.content(settings), /<key>KeepAlive<\/key><true\/>/);
   assert.equal(serviceFor("win32", "C:\\Users\\u").kind, "schtasks");
+});
+
+test("install opens with the Core Brain logo: plain text when the output is not a terminal", () => {
+  const home = homeWithUserSettings();
+  try {
+    const output = run(home, "install", "--yes", "--clients", "claude");
+    const logo = readFileSync(path.join(path.dirname(BIN), "..", "docs", "images", "logo.txt"), "utf8");
+    assert.ok(output.startsWith(logo), "the logo is the first thing the user sees");
+    assert.ok(!output.includes("\x1b["), "no colour codes outside a terminal");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

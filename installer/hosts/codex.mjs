@@ -4,7 +4,7 @@ import { encodeJson, readJsonObject } from "../files.mjs";
 
 const MEMORY_STATUS = "core-brain: original OpenCode automatic layer";
 const CONTEXT_STATUS = "context-inject: OESC file context";
-const CORE_BRAIN_TABLE = /^\s*\[\s*mcp_servers\s*\.\s*("core-brain"|core-brain)(\s*\.[^\]]*)?\]\s*$/;
+const CORE_BRAIN_TABLE = /^\s*\[\s*mcp_servers\s*\.\s*("core-brain(-skills)?"|core-brain(-skills)?)(\s*\.[^\]]*)?\]\s*$/;
 const ANY_TABLE = /^\s*\[/;
 
 export function commandLine(parts, platform = process.platform) {
@@ -32,8 +32,7 @@ export function mergeServer(toml, server) {
     if (!dropping) kept.push(line);
   }
   const head = kept.join("\n").trimEnd();
-  return `${head ? head + "\n\n" : ""}[mcp_servers.core-brain]\ncommand = ${JSON.stringify(server.command)}\n`
-    + `args = ${JSON.stringify(server.args)}\nenabled = true\nstartup_timeout_sec = 30\n`;
+  return `${head ? head + "\n\n" : ""}[mcp_servers.core-brain]\nurl = ${JSON.stringify(server.url)}\nenabled = true\n`;
 }
 
 export function removeServer(toml) {
@@ -79,20 +78,13 @@ export const codex = {
     const toml = existsSync(configFile) ? readFileSync(configFile, "utf8") : "";
     if (hooksDisabled(toml)) throw new Error("Codex hooks are disabled; enable them deliberately before installation");
 
-    const adapter = path.join(paths.codex, "adapters", "core-brain");
-    plan.copyTree(path.join(source, "adapters", "core-brain"), adapter);
-    plan.copyTree(path.join(source, "skills"), paths.skills);
     plan.copyTree(path.join(source, "rules"), path.join(paths.codex, "roles"));
     plan.copyTree(path.join(source, "helpers"), path.join(paths.codex, "helpers"));
     if (existsSync(path.join(source, "tools"))) plan.copyTree(path.join(source, "tools"), path.join(paths.codex, "tools"));
-    const environment = {
-      CORE_BRAIN_HOME: paths.memoryHome,
-      CORE_BRAIN_RUNTIME_DIR: paths.runtime,
-      CORE_BRAIN_MODELS_DIR: paths.models,
-    };
-    plan.write(path.join(adapter, "runtime-config.json"), encodeJson({ env: environment }));
-    const launcher = path.join(adapter, "launch.mjs");
-    plan.write(configFile, mergeServer(toml, { command: node, args: [launcher, "mcp"] }));
+    // Memory and skills come from the core-brain-mcp service: Codex keeps no copy of the engine.
+    plan.write(configFile, mergeServer(toml, { url: `http://127.0.0.1:${context.port}/mcp/codex` }));
+    const memoryHook = path.join(paths.codex, "hooks", "core-brain", "core-brain-hook.mjs");
+    plan.write(memoryHook, readFileSync(path.join(source, "hooks", "core-brain-hook.mjs")));
 
     const injector = path.join(paths.codex, "adapters", "context-inject");
     const injectorConfig = path.join(injector, "config.json");
@@ -103,7 +95,7 @@ export const codex = {
 
     const hooksFile = path.join(paths.codex, "hooks.json");
     const hooks = readJsonObject(hooksFile);
-    const memoryCommand = commandLine([node, launcher, "hook"]);
+    const memoryCommand = commandLine([node, memoryHook, String(context.port)]);
     for (const event of ["SessionStart", "UserPromptSubmit"]) {
       mergeHook(hooks, event, MEMORY_STATUS, { type: "command", command: memoryCommand });
     }

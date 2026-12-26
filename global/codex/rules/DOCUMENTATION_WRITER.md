@@ -11,9 +11,9 @@ Update the permanent documentation affected by the task, keeping `README.md` as 
 
 ## Load on demand
 
-- `~/.config/opencode/skills/changelog-generator/SKILL.md` when there is a release
+- the `changelog-generator` skill when there is a release
 
-If any listed skill does not yet appear as loadable in the current session, directly read the corresponding `SKILL.md` file under `~/.config/opencode/skills/` (the runtime mirror; to CHANGE a skill, edit the source `global/opencode/skills/` — never the mirror — and have the USER run `./src/install-global.sh`).
+If any listed skill does not yet appear as loadable in the current session, find it with `skills_search` and load it with `skills_load` (core-brain MCP server, which also returns the skill's folder); to CHANGE a skill, edit its source in the repository's `global/skills/` and have the USER run the installer.
 
 ## Governance
 

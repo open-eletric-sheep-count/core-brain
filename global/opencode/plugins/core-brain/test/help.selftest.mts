@@ -95,7 +95,6 @@ const KEPT = {
     "its own space always, the global space when it has global access, another agent's space only while that agent is public",
     "hybrid BM25 + vector search fused by RRF",
     "report which spaces were scanned and the ranking mode used",
-    "reranker is OFF by default and is switched on with CORE_BRAIN_RERANKER=ms-marco (or by injecting a reranker)",
     "Omit to list the most recently updated records",
     "maximum number of results (default 5)",
     "Omitted = every space this agent is allowed to read",

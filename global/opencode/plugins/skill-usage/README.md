@@ -11,7 +11,7 @@ and usage was reconstructed from `opencode.db`, which does not hold every call.
 
 | File | Content |
 |---|---|
-| `~/.local/state/opencode/skill-usage.jsonl` | one line per call: `{at, session, skill}` |
+| `~/.config/core-brain/logs/skill-load.jsonl` | one line per skill loaded, by any client and any tool: `{at, client, session?, skill, via, found?}` — `via` is `skills_load` (the hub), `skill` (OpenCode's own tool) or `Skill` (Claude Code's own tool). Searches go to `skill-search.jsonl` beside it (skill-gateway). |
 | `~/.local/state/opencode/skill-first-seen.json` | `{skill: "YYYY-MM-DD"}` — the first day the folder was seen |
 
 Append-only, no database, no network, no dependency. The first-seen date is the only honest
@@ -22,7 +22,7 @@ Append-only, no database, no network, no dependency. The first-seen date is the 
 ```bash
 node report.mjs            # table: skill · first seen · uses · last used, plus the never used
 node report.mjs --json     # the same, machine-readable
-node report.mjs --skills ~/.config/opencode/skills
+node report.mjs --skills ~/.config/core-brain/skills
 ```
 
 ## Configuration
@@ -45,6 +45,9 @@ session that is **active** (activity within the last 10 minutes), and the plugin
 - Using a skill resets the clock, and a reminder restarts it with it — **once per window**, never a nag.
 - An idle session is not woken: a reminder nobody is there to read is noise.
 - It rides `session.synthetic`, the channel the host actually delivers into the session.
+- **With Labs on** (`"labs": true` in `~/.config/core-brain/config.json`) it stays quiet: the passive
+  skill search (skill-gateway) suggests skills by subject on each message instead, and its block ends
+  with «Other skills can be found with skills_search.».
 
 ## Claude Code: the same diary and the same reminder
 
@@ -65,7 +68,8 @@ writes is backed up with the memory database (see `backup_skill_usage` in the ta
 - The plugin hooks `execute.before` and only reacts to the `skill` tool; the skill id is read from
   whichever of `name`, `id`, `skill`, `skillId` the engine used.
 - It never throws into the tool call: a diary that breaks the work is worse than no diary.
-- It never writes outside `~/.local/state/opencode/`.
+- It writes the first-seen dates in `~/.local/state/opencode/` and the loads in
+  `~/.config/core-brain/logs/skill-load.jsonl`, nothing else.
 
 ## Not done here
 

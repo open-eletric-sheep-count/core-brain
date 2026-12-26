@@ -28,6 +28,8 @@ export interface AgentPolicy {
    * A present non-boolean is refused at init like the other booleans.
    */
   inject: boolean;
+  /** `false` turns every memory op off for this agent, and the automatic layer with it. Default `true`. */
+  memory: boolean;
 }
 
 /** The whole `config.json` document. */
@@ -175,6 +177,8 @@ export interface RecallHit {
    */
   legs?: { bm25: number | null; vector: number | null };
   score: number;
+  /** When the memory last changed or was marked useful — what the age discount counts from. */
+  updatedAt?: string;
   /**
    * The record's metadata, when it has any — this is where a dreamed memory says it was dreamed
    * (`meta.dreams` with the dream id and DATE, USER 2026-11-19).
@@ -188,6 +192,7 @@ export interface WhoResult {
   name: string;
   private: boolean;
   hasGlobalAccess: boolean;
+  memory: boolean;
   dataDir: string;
 }
 
@@ -197,6 +202,8 @@ export interface StoreResult {
   id: string;
   scope: MemoryScope;
   ns: string;
+  /** The text was already an active memory of `ns`: `id` is that memory and nothing was written. */
+  duplicate?: true;
 }
 
 /** How the last `recall` ranked (CONTRACT §8.3). */
@@ -439,17 +446,14 @@ export interface Engine {
    * 2026-11-19: one global setting is enough). `0` means no block.
    */
   memoriesPerContext(): number;
+  /** Whether a compaction stores learnings (`compactionLearnings`, off unless `true`). */
+  compactionLearnings(): boolean;
+  /** Whether the USER's message stores learnings (`promptLearnings`, off unless `true`). */
+  promptLearnings(): boolean;
   /**
    * Where the memory-quality training set lives (`memoryTestSet` in `config.json`), or `null` when
    * the vault does not keep one. Every memory written is appended there as a case with an empty vote
    * (USER, 2026-11-19).
    */
   memoryTestSet(): string | null;
-  /**
-   * `injectionLog` from `config.json` (USER, 2026-12-03): when true, every automatic injection
-   * records what it carried — session, agent, and each memory with its scope and kind — in
-   * `<data root>/logs/injection.log`. Off by default; `CORE_BRAIN_INJECTION_LOG` overrides the file
-   * for one run, because an install rewrites `config.json` from the model.
-   */
-  injectionLog(): boolean;
 }

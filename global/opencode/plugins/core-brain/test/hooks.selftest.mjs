@@ -70,7 +70,7 @@ const CONFIG_ROWS = [
 ];
 writeFileSync(
   CONFIG,
-  `${JSON.stringify({ agents: CONFIG_ROWS, memoryTestSet: join(ROOT, "model-of-tests") }, null, 2)}\n`,
+  `${JSON.stringify({ agents: CONFIG_ROWS, memoryTestSet: join(ROOT, "model-of-tests"), compactionLearnings: true, promptLearnings: true }, null, 2)}\n`,
 );
 process.env.CORE_BRAIN_DEBUG = "1";
 
@@ -623,6 +623,66 @@ await scenario(
       hit.score === 11, // born at 10 + one recall
       `the hook read must not count: one observation recall must yield 11, got ${hit.score}`,
     );
+  },
+);
+
+// ===========================================================================
+// A2.d — promptLearnings off (the default since 2026-12-25): the USER's message stores nothing.
+// USER: on a clean base it stored a whole conversational message as a memory — garbage.
+// ===========================================================================
+
+await scenario(
+  "A2.d",
+  "with promptLearnings absent, the USER's message stores nothing",
+  async () => {
+    const original = readFileSync(CONFIG, "utf8");
+    const withoutKey = JSON.parse(original);
+    delete withoutKey.promptLearnings;
+    writeFileSync(CONFIG, `${JSON.stringify(withoutKey, null, 2)}\n`);
+    try {
+      const s = session("CBA_INJ2");
+      await requireHook("prompt")({ sessionID: s, prompt: { text: "convention: always use bun" } });
+      const recalled = await callTool(s, { op: "recall", from: "self" });
+      const count = learnedCount(recalled.results, "bun");
+      assert(count === 0, `the prompt must learn nothing with the switch off, got ${count}: ${textsOf(recalled.results)}`);
+    } finally {
+      writeFileSync(CONFIG, original);
+    }
+  },
+);
+
+// ===========================================================================
+// A3.d — compactionLearnings off (the default since 2026-12-25): the block is still carried, nothing
+// is learned. USER: the learnings stored by compaction were measured not working; review pending.
+// ===========================================================================
+
+await scenario(
+  "A3.d",
+  "with compactionLearnings absent, compaction carries the block and learns nothing",
+  async () => {
+    const original = readFileSync(CONFIG, "utf8");
+    const withoutKey = JSON.parse(original);
+    delete withoutKey.compactionLearnings;
+    writeFileSync(CONFIG, `${JSON.stringify(withoutKey, null, 2)}\n`);
+    try {
+      const s = session("CBA_INJ3");
+      const M = mark("a3d-seed");
+      await callTool(s, { op: "store", text: M });
+      const messageText = `convention: always use pnpm ${M}`;
+      const event = {
+        sessionID: s,
+        system: [],
+        messages: [{ role: "user", content: messageText, parts: [{ type: "text", text: messageText }] }],
+        result: undefined,
+      };
+      await requireHook("compaction")(event);
+      assert(event.system.length === 1, `the block must still be carried, got ${event.system.length} parts`);
+      const recalled = await callTool(s, { op: "recall", from: "self" });
+      const count = learnedCount(recalled.results, "pnpm");
+      assert(count === 0, `compaction must learn nothing with the switch off, got ${count}: ${textsOf(recalled.results)}`);
+    } finally {
+      writeFileSync(CONFIG, original);
+    }
   },
 );
 

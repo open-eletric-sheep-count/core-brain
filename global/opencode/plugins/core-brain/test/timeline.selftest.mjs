@@ -218,14 +218,22 @@ await scenario("TL2.b", "isolation: a public diary is visible per the read matri
   const w = await call("CB_ALPHA", { op: "episode", summary: P });
   log("tl2b.alpha.append", w);
   assert(w && w.ok === true, `episode must return {ok:true}; got ${JSON.stringify(w)}`);
-  const t = await call("CB_GAMMA", { op: "timeline", limit: 50 });
-  log("tl2b.gamma.scanned", t.scanned);
+  const t = await call("CB_BETA", { op: "timeline", limit: 50 });
+  log("tl2b.beta.scanned", t.scanned);
   const seen = t.results.filter((e) => e.summary === P);
   log("tl2b.seen.count", seen.length);
-  assert(seen.length === 1, `CB_GAMMA must see CB_ALPHA's public episode (count=${seen.length})`);
+  assert(seen.length === 1, `CB_BETA must see CB_ALPHA's public episode (count=${seen.length})`);
   assert(
     (t.scanned || []).some((ns) => String(ns).includes("CB_ALPHA")),
     `scanned must include CB_ALPHA: ${JSON.stringify(t.scanned)}`,
+  );
+  // Spec §4: private + no global access reads agent_db only, so CB_GAMMA never sees a public diary.
+  const g = await call("CB_GAMMA", { op: "timeline", limit: 50 });
+  log("tl2b.gamma.scanned", g.scanned);
+  assert(!g.results.some((e) => e.summary === P), "CB_GAMMA must not see CB_ALPHA's public episode");
+  assert(
+    !(g.scanned || []).some((ns) => String(ns).includes("CB_ALPHA")),
+    `CB_GAMMA scanned must exclude CB_ALPHA: ${JSON.stringify(g.scanned)}`,
   );
 });
 

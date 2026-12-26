@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { createEngine } from "../../store.ts";
+import { storeLegacyTwin } from "../../test/fixtures/legacy-twin.mjs";
 import {
   FIXTURE_DIM,
   FIXTURE_EMBEDDER_ID,
@@ -36,6 +37,9 @@ const CONFIG = {
 };
 
 // One deterministic offline embedder for every engine built here (D4).
+// These scenarios read and break the JSON records on disk, so they pin the JSON store.
+process.env.CORE_BRAIN_STORE = "json";
+
 const SEAM = { embedder: createFixtureEmbedder() };
 
 // The shell may export CORE_BRAIN_HOME: remember it so every scenario can set
@@ -170,7 +174,11 @@ await scenario("AC5", () =>
     const engine = makeEngine(root);
 
     const first = await engine.invoke("CB_ALPHA", { op: "store", text: "identical ranking text", target: "self" });
-    const second = await engine.invoke("CB_ALPHA", { op: "store", text: "identical ranking text", target: "self" });
+    // `store` returns the active twin since 2026-12-25, so the second copy is built as old bases hold it.
+    const second = await storeLegacyTwin(engine, "CB_ALPHA", memoriesFile(root, "CB_ALPHA"), "identical ranking text");
+    const index = JSON.parse(readFileSync(vectorsFile(root, "CB_ALPHA"), "utf8"));
+    index.vectors[second.id] = index.vectors[first.id];
+    writeFileSync(vectorsFile(root, "CB_ALPHA"), JSON.stringify(index));
 
     const feedback = await engine.invoke("CB_ALPHA", { op: "feedback", id: second.id, useful: true });
     line(

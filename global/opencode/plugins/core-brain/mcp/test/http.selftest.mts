@@ -26,13 +26,16 @@ mkdirSync(join(home, "plugins", "core-brain"), { recursive: true });
 cpSync(join(PLUGINS, "skill-gateway"), join(home, "plugins", "skill-gateway"), { recursive: true });
 cpSync(join(PLUGINS, "skill-usage"), join(home, "plugins", "skill-usage"), { recursive: true });
 cpSync(join(PLUGINS, "core-brain", "mcp"), join(home, "plugins", "core-brain", "mcp"), { recursive: true });
+// The passive search (skill-gateway/passive.mts) reads the model and the Labs switch from core-brain.
+cpSync(join(PLUGINS, "core-brain", "engine"), join(home, "plugins", "core-brain", "engine"), { recursive: true });
+cpSync(join(PLUGINS, "core-brain", "labs.mts"), join(home, "plugins", "core-brain", "labs.mts"));
 writeFileSync(join(home, "plugins", "skill-gateway", "config.json"),
   JSON.stringify({ sources: ["~/skills"], skills: { "mail-secret": { agents: ["MAILER"] } } }));
 skill("pdf-tools", "Extract text from a pdf.");
 skill("mail-secret", "Sort the mail in a pdf.");
 
 const child = spawn(process.execPath, [join(home, "plugins", "core-brain", "mcp", "http.mts")], {
-  env: { ...process.env, HOME: home, CORE_BRAIN_MCP_PORT: String(PORT) }, stdio: ["ignore", "pipe", "inherit"],
+  env: { ...process.env, HOME: home, CORE_BRAIN_HOME: join(home, ".config", "core-brain"), CORE_BRAIN_MCP_PORT: String(PORT) }, stdio: ["ignore", "pipe", "inherit"],
 });
 
 /** Plain http, because fetch does not let a test choose the Host header. */
@@ -63,7 +66,23 @@ try {
   check(hello.result.protocolVersion === "2025-06-18" && /skills_search/.test(hello.result.instructions), "initialize carries the instructions");
   check((await send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status === 202, "a notification gets 202");
   const tools = (await rpc("tools/list")).result.tools.map((row: { name: string }) => row.name);
-  check(tools.join() === "skills_search,skills_load,skills_help", "the three tools are listed");
+  check(tools.join() === "skills_search,skills_load,skills_help", "the three skill tools are listed");
+  const onSkills = async (method: string, params: object = {}) =>
+    (await send(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), {}, "POST", "/mcp/skills")).body;
+  const skillTools = (await onSkills("tools/list")).result.tools.map((row: { name: string }) => row.name);
+  check(skillTools.join() === "skills_search,skills_load,skills_help", "/mcp/skills lists only the skill tools");
+  const viaSkills = await onSkills("tools/call", { name: "skills_search", arguments: { query: "pdf" } });
+  check(/pdf-tools/.test(viaSkills.result?.content?.[0]?.text ?? ""), "/mcp/skills answers a search");
+  check((await onSkills("tools/call", { name: "core_memory", arguments: {} })).error?.code === -32602, "/mcp/skills refuses a memory call");
+  const searchLog = join(home, ".config", "core-brain", "logs", "skill-search.jsonl");
+  const logged = existsSync(searchLog) ? readFileSync(searchLog, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  const lastSearch = logged.at(-1);
+  check(lastSearch?.client === "unknown" && lastSearch?.query === "pdf" && lastSearch?.hits?.[0]?.id === "pdf-tools" && lastSearch.hits[0].points > 0,
+    "a search is logged with its client, query and scored hits");
+  const codexTools =(await send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), {}, "POST", "/mcp/codex")).body;
+  check(codexTools.result.tools.some((row: { name: string }) => row.name === "skills_search"), "/mcp/codex lists the skill tools");
+  const codexHook = await send(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi" }), {}, "POST", "/hook/codex/memory");
+  check(codexHook.status === 200 && JSON.stringify(codexHook.body) === "{}", "/hook/codex/memory without a session answers empty");
 
   const first = await tool("skills_search", { query: "pdf" });
   check(/pdf-tools/.test(first), "a search builds the missing index and finds the skill");
@@ -77,7 +96,7 @@ try {
   skill("brand-new", "Draw a giraffe.");
   check(/nothing matches/.test(await tool("skills_search", { query: "giraffe" })), "a fresh index is not rebuilt");
   const old = new Date(Date.now() - 60_000);
-  utimesSync(join(home, ".local", "state", "opencode", "skills-index.json"), old, old);
+  utimesSync(join(home, ".config", "core-brain", "skills-index.json"), old, old);
   check(/brand-new/.test(await tool("skills_search", { query: "giraffe" })), "an old index is rebuilt: the new skill appears");
 
   check((await rpc("tools/call", { name: "nope" })).error.code === -32602, "an unknown tool is refused");
@@ -88,13 +107,33 @@ try {
   check((await send("{}", { origin: "https://evil.example" })).status === 403, "another Origin is refused");
 
   const hook = (body: object) => send(JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s1", ...body }), {}, "POST", "/hook/claude");
-  const diary = join(home, ".local", "state", "opencode", "skill-usage.jsonl");
+  const loadLog = join(home, ".config", "core-brain", "logs", "skill-load.jsonl");
+  check(!existsSync(loadLog), "a load through Claude Code's MCP call is left to its hook (no session there)");
   await hook({ tool_name: "mcp__core-brain__skills_search", tool_input: { query: "pdf" } });
-  check(!existsSync(diary), "a search does not enter the diary");
+  check(!existsSync(loadLog), "a search does not enter the load log");
   const answer = await hook({ tool_name: "mcp__core-brain__skills_load", tool_input: { skill: "pdf-tools" } });
-  const lines = readFileSync(diary, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  check(lines.length === 1 && lines[0].skill === "pdf-tools" && lines[0].session === "s1", "a loaded skill enters the diary once");
+  await hook({ tool_name: "Skill", tool_input: { skill: "mail-secret" } });
+  const lines = readFileSync(loadLog, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  check(lines.length === 2 && lines[0].skill === "pdf-tools" && lines[0].session === "s1" && lines[0].client === "claude"
+    && lines[0].via === "skills_load" && lines[1].via === "Skill", "each load enters the load log once, with its tool");
   check(answer.status === 200 && JSON.stringify(answer.body) === "{}", "and nothing is said before the time");
+  const ask = (prompt: string) => send(JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1", prompt }), {}, "POST", "/hook/claude/memory");
+  const passive = join(home, ".config", "core-brain", "logs", "skill-passive.jsonl");
+  const labsOff = await ask("review the animations");
+  check(labsOff.status === 200 && !existsSync(passive), "with Labs off, the passive search does nothing (no log)");
+  const messages = readFileSync(join(home, ".config", "core-brain", "logs", "messages.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const claudeMessages = messages.filter((row) => row.client === "claude");
+  check(messages.some((row) => row.client === "codex") && claudeMessages.length === 1 && claudeMessages[0].session === "s1"
+    && !JSON.stringify(messages).includes("review"),
+    "every message is logged, Labs or not, without its text");
+  const memoryConfig = join(home, ".config", "core-brain", "config.json");
+  mkdirSync(join(home, ".config", "core-brain"), { recursive: true });
+  const policy = existsSync(memoryConfig) ? JSON.parse(readFileSync(memoryConfig, "utf8")) : {};
+  writeFileSync(memoryConfig, JSON.stringify({ ...policy, labs: true }));
+  const labsOn = await ask("review the animation timing");
+  check(labsOn.status === 200 && existsSync(passive) && readFileSync(passive, "utf8").includes("review the animation timing"),
+    "with Labs on, the message is logged by the passive search");
+  writeFileSync(memoryConfig, JSON.stringify(policy));
 
   // The clock, without waiting half an hour. A Read does not touch the diary.
   const at = (minutes: number, tool: string, extra: object = {}) =>

@@ -1,8 +1,9 @@
 {
   "sources": [
-    "~/.config/opencode/skills"
+    "~/.config/core-brain/skills"
   ],
   "intervalSeconds": 30,
+  "skillsOnboardingPauseSeconds": 60,
   "skills": {},
-  "note": "Default for this public repository: the installed mirror only. A private overlay replaces this file with the folders that repository actually uses (see the project-generator copy). In `skills`, a skill names the agents that may see it; a skill absent from that map belongs to everyone — the restriction is opt-in, and it shapes focus, never access: the file can still be read and the skill tool can still load it."
+  "note": "Default for this public repository: the folder the installer fills from global/skills. A private overlay replaces this file with the folders that repository actually uses (see the project-generator copy). In `skills`, a skill names the agents that may see it; a skill absent from that map belongs to everyone — the restriction is opt-in, and it shapes focus, never access: the file can still be read and the skill tool can still load it."
 }

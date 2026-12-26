@@ -1,4 +1,4 @@
-// engine/embedder.ts — real (transformers: multilingual by default, bge-small still selectable)
+// engine/embedder.ts — real (transformers: the multilingual model)
 // plus the deterministic (hash-ngram) embedder.
 // core-brain Slice 1, plan §7 file 1.3 (D1/D2/C2/D4/D5, E1/E4).
 //
@@ -11,11 +11,10 @@
 //                      `process.env.HF_HUB_DISABLE_XET ??= "1"`, `env.cacheDir`,
 //                      pipeline cache) and `makeTransformersAdapter`/`embedOne`
 //                      (the dim assertion `returned N-dim vector, expected D`).
-//     - lines 66-76  : `makeBgeSmallAdapter` — `modelId:"Xenova/bge-small-en-v1.5"`,
-//                      `dim:384`, `pooling:"cls"`, `normalize:true`, `dtype:"fp32"`.
-//     - lines 292-346: the embedder registry and `DEFAULT_EMBEDDER = "bge-small"`
-//                      (line 300). core-brain keeps `bge-small-en` as a PROFILE and
-//                      now defaults to `multilingual-minilm` (USER, 2026-11-20).
+//     - lines 66-76  : `makeBgeSmallAdapter` — the adapter shape (`dim`, `pooling`,
+//                      `normalize:true`, `dtype:"fp32"`). core-brain's model is the
+//                      multilingual one (USER, 2026-11-20); PLUR's English-only
+//                      `bge-small-en-v1.5` was removed on 2026-12-24 (USER).
 //   NOT ported (declared parity gaps, plan §3 / §124): the minilm / bge-base /
 //     embedding-gemma / openai adapters, `getEmbedder`, `resolveEmbedderName`
 //     (PLUR_EMBEDDER), `_resetEmbedderCache`, embedBatch.
@@ -26,11 +25,11 @@
 //     spec §5) — NOT PLUR code; it is kept so a v1 index stays reproducible and
 //     so the fixture's manifest miss has a named, deterministic double.
 //
-// D1 fail-closed: `createBgeSmallEmbedder()` never silently downgrades to
+// D1 fail-closed: `createTransformersEmbedder()` never silently downgrades to
 // `hash-ngram-v1`. If the runtime cannot be resolved the error is NAMED
 // (`EngineUnavailableError`) and its message names the fix. Choosing the
 // deterministic double is always an explicit, observable decision (its `id` is
-// `"hash-ngram-v1"`, never `"Xenova/bge-small-en-v1.5"`).
+// `"hash-ngram-v1"`, never a model id).
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -43,9 +42,9 @@ import { join } from "node:path";
 
 /** The embedder seam (D4). `revision` is the D5 model-artifact fingerprint. */
 export interface Embedder {
-  /** "Xenova/bge-small-en-v1.5" | "fixture-bge-small" | "hash-ngram-v1". */
+  /** The model id | "fixture-bge-small" | "hash-ngram-v1". */
   id: string;
-  /** 384 (bge-small + fixture); 256 for the v1 deterministic stub. */
+  /** 384 (the model + fixture); 256 for the v1 deterministic stub. */
   dim: number;
   /** Model-artifact fingerprint (D5); the stub uses "hash-ngram-v1". */
   revision: string;
@@ -53,19 +52,15 @@ export interface Embedder {
 }
 
 // ---------------------------------------------------------------------------
-// Constants — MUST stay equal to PLUR (plan §3 D2 / C2)
+// Constants
 // ---------------------------------------------------------------------------
 
-/** `Xenova/bge-small-en-v1.5` (chunk-VNFYIPQL.js:66). */
-export const BGE_SMALL_MODEL_ID = "Xenova/bge-small-en-v1.5";
-/** `dim: 384` (chunk-VNFYIPQL.js:70). */
-export const BGE_SMALL_DIM = 384;
-/** `pooling: "cls"` (chunk-VNFYIPQL.js:72) — NOT `mean` (the C2 correction). */
-export const BGE_SMALL_POOLING = "cls";
-/** `normalize: true` (chunk-VNFYIPQL.js:73). */
-export const BGE_SMALL_NORMALIZE = true;
-/** `dtype: "fp32"` (chunk-VNFYIPQL.js:74). */
-export const BGE_SMALL_DTYPE = "fp32";
+/** The multilingual sentence model (about 50 languages; Apache-2.0). */
+export const MULTILINGUAL_MODEL_ID = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
+export const EMBED_DIM = 384;
+export const EMBED_POOLING = "mean";
+export const EMBED_NORMALIZE = true;
+export const EMBED_DTYPE = "fp32";
 
 /** core-brain's v1 deterministic stub — a distinct, observable id. */
 export const FALLBACK_EMBEDDER_ID = "hash-ngram-v1";
@@ -232,8 +227,8 @@ function sha256FileHex(file: string): string {
  * for it, so the fingerprint is computed for real once the weights land.
  */
 export function modelArtifactRevision(
-  modelId: string = BGE_SMALL_MODEL_ID,
-  dtype: string = BGE_SMALL_DTYPE,
+  modelId: string = MULTILINGUAL_MODEL_ID,
+  dtype: string = EMBED_DTYPE,
   modelsDir: string = resolveModelsDir(),
 ): string {
   const key = `${modelId}@${dtype}`;
@@ -249,7 +244,7 @@ export function modelArtifactRevision(
 }
 
 // ---------------------------------------------------------------------------
-// Real adapter — bge-small (ported shape, chunk-VNFYIPQL.js:5-50, 66-76)
+// Real adapter (ported shape, chunk-VNFYIPQL.js:5-50, 66-76)
 // ---------------------------------------------------------------------------
 
 const pipelineCache = new Map<string, Promise<any>>();
@@ -279,8 +274,8 @@ async function loadPipeline(options: {
   return pending;
 }
 
-/** Options for {@link createBgeSmallEmbedder} (all default to the PLUR config). */
-export interface BgeSmallEmbedderOptions {
+/** Options for {@link createTransformersEmbedder} (all default to the multilingual model). */
+export interface TransformersEmbedderOptions {
   modelId?: string;
   dtype?: string;
   pooling?: string;
@@ -290,16 +285,16 @@ export interface BgeSmallEmbedderOptions {
 }
 
 /**
- * The real embedder (D2/C2): `Xenova/bge-small-en-v1.5`, `pooling:"cls"`,
- * `normalize:true`, `dtype:"fp32"`, dim 384. The pipeline is loaded on first
+ * The real embedder: the multilingual model, `pooling:"mean"`, `normalize:true`,
+ * `dtype:"fp32"`, dim 384. The pipeline is loaded on first
  * `embed()`; `importTransformers` throws the NAMED fail-closed error if the
  * runtime is absent. `revision` computes the D5 fingerprint lazily (once).
  */
-export function createBgeSmallEmbedder(options: BgeSmallEmbedderOptions = {}): Embedder {
-  const modelId = options.modelId ?? BGE_SMALL_MODEL_ID;
-  const dtype = options.dtype ?? BGE_SMALL_DTYPE;
-  const pooling = options.pooling ?? BGE_SMALL_POOLING;
-  const dim = options.dim ?? BGE_SMALL_DIM;
+export function createTransformersEmbedder(options: TransformersEmbedderOptions = {}): Embedder {
+  const modelId = options.modelId ?? MULTILINGUAL_MODEL_ID;
+  const dtype = options.dtype ?? EMBED_DTYPE;
+  const pooling = options.pooling ?? EMBED_POOLING;
+  const dim = options.dim ?? EMBED_DIM;
   const modelsDir = options.modelsDir ?? resolveModelsDir();
   const runtimeDir = options.runtimeDir ?? resolveRuntimeDir();
 
@@ -314,7 +309,7 @@ export function createBgeSmallEmbedder(options: BgeSmallEmbedderOptions = {}): E
     },
     async embed(text: string): Promise<number[]> {
       const pipe = await loadPipeline({ runtimeDir, modelsDir, modelId, dtype });
-      const result = await pipe(text, { pooling, normalize: BGE_SMALL_NORMALIZE });
+      const result = await pipe(text, { pooling, normalize: EMBED_NORMALIZE });
       const raw = result && result.data !== undefined ? result.data : result;
       const vector = raw instanceof Float32Array ? raw : Float32Array.from(raw as ArrayLike<number>);
       if (vector.length !== dim) {
@@ -336,8 +331,8 @@ export const EMBED_MODEL_ENV = "CORE_BRAIN_EMBED_MODEL";
 
 /**
  * The profile an installation gets when nothing says otherwise (USER, 2026-11-20): the corpus is
- * Portuguese, and the English-trained model read it as foreign text — a silent default nobody chose.
- * The old model stays installed and selectable as `bge-small-en`.
+ * Portuguese, and the English-trained model read it as foreign text. That model was removed on
+ * 2026-12-24 (USER).
  */
 export const DEFAULT_EMBED_PROFILE = "multilingual-minilm";
 
@@ -351,17 +346,9 @@ export interface EmbedProfile {
  * The models this build knows. Adding one here is the whole ceremony: the store picks it up from
  * the environment, and the index fingerprint (`modelId@dtype@hash`) makes an old index stale, so a
  * model swap can never silently compare vectors from two different spaces.
- *
- * `multilingual-minilm` (USER, 2026-11-18) exists because the corpus is Portuguese and the original
- * model is English-trained: same 384 dimensions, mean pooling, multilingual training.
  */
 export const EMBED_PROFILES: Record<string, EmbedProfile> = {
-  "bge-small-en": { modelId: BGE_SMALL_MODEL_ID, dim: BGE_SMALL_DIM, pooling: BGE_SMALL_POOLING },
-  "multilingual-minilm": {
-    modelId: "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
-    dim: 384,
-    pooling: "mean",
-  },
+  "multilingual-minilm": { modelId: MULTILINGUAL_MODEL_ID, dim: EMBED_DIM, pooling: EMBED_POOLING },
 };
 
 /** The profile name in use: an explicit choice, then the env, then the default. */
@@ -371,8 +358,8 @@ export function activeProfileName(explicit?: string): string {
   return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : DEFAULT_EMBED_PROFILE;
 }
 
-/** `createConfiguredEmbedder` options: the bge options plus the profile choice. */
-export interface ConfiguredEmbedderOptions extends BgeSmallEmbedderOptions {
+/** `createConfiguredEmbedder` options: the model options plus the profile choice. */
+export interface ConfiguredEmbedderOptions extends TransformersEmbedderOptions {
   /** Wins over `CORE_BRAIN_EMBED_MODEL` — the store passes the value read from `config.json`. */
   profile?: string;
 }
@@ -392,7 +379,7 @@ export function createConfiguredEmbedder(options: ConfiguredEmbedderOptions = {}
         `(expected ${Object.keys(EMBED_PROFILES).join("|")})`,
     );
   }
-  return createBgeSmallEmbedder({
+  return createTransformersEmbedder({
     ...rest,
     modelId: profile.modelId,
     dim: profile.dim,

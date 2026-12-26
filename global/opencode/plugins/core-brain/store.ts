@@ -43,6 +43,7 @@ import {
   countArchivedMemories,
   decayScores,
   retireExhausted,
+  retireUnused,
   type ScoreDecayScope,
   DREAM_MEMORY_STATUS,
   finishDreamRun,
@@ -63,7 +64,7 @@ import {
   writeDreamsToDb,
   writeVectorsToDb,
 } from "./engine/persistence.ts";
-import { createMsMarcoReranker, resolveRerankerName, type Reranker } from "./engine/reranker.ts";
+import type { Reranker } from "./engine/reranker.ts";
 import { searchHybrid, type SearchRecord } from "./engine/search.ts";
 
 // ---------------------------------------------------------------------------
@@ -71,12 +72,9 @@ import { searchHybrid, type SearchRecord } from "./engine/search.ts";
 // ---------------------------------------------------------------------------
 
 /**
- * Active default model id + width (plan file 1.7, D2/C2): the real
- * `Xenova/bge-small-en-v1.5`, pooling `cls`, fp32, 384 dims. The engine's
- * ACTIVE embedder is resolved per engine (see `createEngine`); these constants
- * name the default and are NOT the v1 stub's id/dim.
+ * The real model's width. The engine's ACTIVE embedder is resolved per engine (see
+ * `createEngine`); this is NOT the v1 stub's dim.
  */
-export const EMBEDDER_ID = "Xenova/bge-small-en-v1.5";
 export const EMBEDDING_DIM = 384;
 
 /** The deterministic v1 double (`hash-ngram-v1`, 256 dims) — never implicit (D1). */
@@ -100,7 +98,9 @@ const FORGET_MATCH_THRESHOLD = 0.35;
  * row that omits `private` / `hasGlobalAccess` / `inject` (spec §2/A2, §3/B1;
  * Fatia 2 CONTRACT §9.1 for `inject`).
  */
-const DEFAULT_POLICY = { private: false, hasGlobalAccess: true, inject: false } as const;
+const DEFAULT_POLICY = { private: false, hasGlobalAccess: true, inject: false, memory: true } as const;
+
+const MEMORY_OPS = new Set(["store", "recall", "forget", "feedback", "episode", "timeline", "dream"]);
 
 /** Directory of this module, used as the last config fallback (dev seed). */
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
@@ -212,6 +212,12 @@ export function cosine(a: number[], b: number[]): number {
  * number and the key, so the agent summarises and resends.
  */
 const DEFAULT_MEMORY_MAX_CHARS = 650;
+const DEFAULT_MEMORY_HALF_LIFE_DAYS = 30;
+const DEFAULT_MEMORY_MAX_IDLE_DAYS = 180;
+/** The unused-memory sweep runs at most once an hour per engine: it rides on `recall`. */
+const UNUSED_SWEEP_EVERY_MS = 3_600_000;
+/** With the age discount on, a query recall ranks this many times `limit` before it cuts. */
+const RECENCY_POOL_FACTOR = 4;
 
 /**
  * Where a memory's score starts (USER, 2026-11-20): 10. It goes UP one per recall and DOWN one per
@@ -291,6 +297,18 @@ const DREAM_MEMORY_PREFIX = "This memory never actually happened, it was a dream
 /** The text a duplicate check compares: trimmed, whitespace collapsed, case folded. */
 export function normalizeMemoryTextKey(text: string): string {
   return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * The active record that already says `text`, by the same key `admin dedupe` groups on. Measured on
+ * 2026-12-25: without this guard every compaction stored the same learnings again (19,961 active
+ * memories, 2,715 different texts).
+ */
+function activeTwin(records: MemoryRecord[], text: string): MemoryRecord | undefined {
+  const key = normalizeMemoryTextKey(text);
+  return records.find(
+    (record) => typeof record.retiredAt !== "string" && normalizeMemoryTextKey(record.text) === key,
+  );
 }
 
 /** Characters of `text` — the same unit `store` counts against `DEFAULT_MEMORY_MAX_CHARS`. */
@@ -804,6 +822,43 @@ function readSynthesisWindowHours(configPath: string | null): number {
 }
 
 /**
+ * `memoryHalfLifeDays` from the config (USER, 2026-12-25): a word that matches pulls an old memory
+ * only when the memory is recent, so a query recall halves a memory's weight for every N days since
+ * its `updatedAt`. Default 30; `0` turns the discount off.
+ */
+function readMemoryHalfLifeDays(configPath: string | null): number {
+  const parsed = readConfigDocument(configPath);
+  if (parsed === null) return DEFAULT_MEMORY_HALF_LIFE_DAYS;
+  const value = parsed.memoryHalfLifeDays;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return DEFAULT_MEMORY_HALF_LIFE_DAYS;
+  return value;
+}
+
+/**
+ * `memoryMaxIdleDays` from the config (USER, 2026-12-25): a memory nobody changed nor marked useful
+ * for this many days is retired. Default 180; `0` keeps every memory.
+ */
+function readMemoryMaxIdleDays(configPath: string | null): number {
+  const parsed = readConfigDocument(configPath);
+  if (parsed === null) return DEFAULT_MEMORY_MAX_IDLE_DAYS;
+  const value = parsed.memoryMaxIdleDays;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return DEFAULT_MEMORY_MAX_IDLE_DAYS;
+  return value;
+}
+
+/**
+ * How much of a memory's match survives its age: 1 when fresh, 1/2 after one half-life. Age counts
+ * in WHOLE days, so memories of the same day keep exactly the same weight and the old tie-breaks hold.
+ */
+export function recencyWeight(updatedAt: unknown, nowMs: number, halfLifeDays: number): number {
+  if (halfLifeDays <= 0) return 1;
+  const updatedMs = Date.parse(String(updatedAt));
+  if (!Number.isFinite(updatedMs)) return 1;
+  const ageDays = Math.max(0, Math.floor((nowMs - updatedMs) / 86_400_000));
+  return 0.5 ** (ageDays / halfLifeDays);
+}
+
+/**
  * The ceiling for one memory's text (USER, 2026-11-22): `memoryMaxChars` in the config, 650 by
  * default. One key governs every door that writes a memory — `store`, `dream` and `dream-store` —
  * so the limit cannot differ between them. Values below 50 are treated as a typo.
@@ -814,6 +869,24 @@ function readMemoryMaxChars(configPath: string | null): number {
   const value = parsed.memoryMaxChars;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 50) return DEFAULT_MEMORY_MAX_CHARS;
   return Math.floor(value);
+}
+
+/**
+ * `compactionLearnings` from the config (USER, 2026-12-25): whether a compaction stores the learnings
+ * it finds in the discarded messages. Off unless literally `true` — the USER measured them not
+ * working, and the review is pending.
+ */
+function readCompactionLearnings(configPath: string | null): boolean {
+  return readConfigDocument(configPath)?.compactionLearnings === true;
+}
+
+/**
+ * `promptLearnings` from the config (USER, 2026-12-25): whether the USER's message stores the
+ * learnings it finds. Off unless literally `true` — on a clean base it stored a whole conversational
+ * message as a memory, which the USER called garbage; the review is pending.
+ */
+function readPromptLearnings(configPath: string | null): boolean {
+  return readConfigDocument(configPath)?.promptLearnings === true;
 }
 
 /**
@@ -840,25 +913,6 @@ function readMemoryTestSet(configPath: string | null): string | null {
   const value = parsed.memoryTestSet;
   if (typeof value !== "string" || value.trim() === "") return null;
   return value.trim();
-}
-
-/**
- * `injectionLog` from `config.json` (USER, 2026-12-03): the switch that records what the automatic
- * layer carries and what it skips. Absent or false = silence, the community default — the USER does
- * not want a log running all the time, only while he is working on the memory layer.
- *
- * <p>`CORE_BRAIN_INJECTION_LOG` wins over the file: an install rewrites `config.json` from the
- * model, so the environment is the only switch that survives a reinstall.
- */
-function readInjectionLog(configPath: string | null): boolean {
-  const override = process.env.CORE_BRAIN_INJECTION_LOG;
-  if (typeof override === "string" && override.trim() !== "") {
-    const value = override.trim().toLowerCase();
-    return value === "1" || value === "true" || value === "yes" || value === "on";
-  }
-  const parsed = readConfigDocument(configPath);
-  if (parsed === null) return false;
-  return parsed.injectionLog === true;
 }
 
 function loadPolicies(configPath: string | null): AgentPolicy[] {
@@ -905,6 +959,7 @@ function loadPolicies(configPath: string | null): AgentPolicy[] {
       hasGlobalAccess?: unknown;
       private?: unknown;
       inject?: unknown;
+      memory?: unknown;
     };
     const name = row.name;
     if (typeof name !== "string" || name.trim() === "") {
@@ -937,6 +992,12 @@ function loadPolicies(configPath: string | null): AgentPolicy[] {
         `core-brain config '${configPath}': agent '${name}' needs a boolean 'inject'`,
       );
     }
+    const memory = row.memory === undefined ? DEFAULT_POLICY.memory : row.memory;
+    if (memory !== true && memory !== false) {
+      throw new InvalidConfigurationError(
+        `core-brain config '${configPath}': agent '${name}' needs a boolean 'memory'`,
+      );
+    }
     if (seen.has(name)) {
       throw new InvalidConfigurationError(
         `core-brain config '${configPath}': agent '${name}' is declared more than once`,
@@ -949,7 +1010,7 @@ function loadPolicies(configPath: string | null): AgentPolicy[] {
       );
     }
     seen.add(name);
-    policies.push({ name, hasGlobalAccess, private: isPrivate, inject });
+    policies.push({ name, hasGlobalAccess, private: isPrivate, inject: inject && memory, memory });
   }
   return policies;
 }
@@ -1018,6 +1079,8 @@ function authorizeWrite(
 /**
  * READ authorization (§6.1). Returns the namespaces actually consulted.
  * A cross-namespace read into a PRIVATE target is omitted, not errored (§7.2).
+ * An agent without global access reads only its own namespace: other agents' public spaces are
+ * shared spaces too (README access matrix).
  */
 function authorizeRead(
   policy: AgentPolicy,
@@ -1039,7 +1102,8 @@ function authorizeRead(
     // Default (`from` omitted): the union of all permitted READ namespaces.
     add({ kind: "agent", name: policy.name });
     if (from === "self") return namespaces;
-    if (policy.hasGlobalAccess) add({ kind: "global" });
+    if (!policy.hasGlobalAccess) return namespaces;
+    add({ kind: "global" });
     for (const other of policies) {
       if (other.name !== policy.name && other.private === false) {
         add({ kind: "agent", name: other.name });
@@ -1060,7 +1124,7 @@ function authorizeRead(
       return namespaces;
     }
     const otherPolicy = lookup(other);
-    if (otherPolicy && otherPolicy.private === false) add({ kind: "agent", name: other });
+    if (policy.hasGlobalAccess && otherPolicy && otherPolicy.private === false) add({ kind: "agent", name: other });
     return namespaces;
   }
 
@@ -1085,15 +1149,13 @@ export function createEngine(options: EngineOptions = {}): Engine {
   for (const policy of policies) policyByName.set(policy.name, policy);
   const lookup = (name: string): AgentPolicy | undefined => policyByName.get(name);
 
-  // D4 seams. `options.embedder` wins; otherwise the real bge-small embedder
+  // D4 seams. `options.embedder` wins; otherwise the configured real embedder
   // (fail-closed when the runtime is absent — never a silent hash-ngram
-  // fallback, D1). The reranker is OFF unless `options.reranker` is injected or
-  // `CORE_BRAIN_RERANKER=ms-marco` opts in (C1/D7).
+  // fallback, D1). The reranker runs only when `options.reranker` is injected.
   const active: Embedder =
     options.embedder ??
     createConfiguredEmbedder({ profile: readEmbedModel(existsSync(configPath) ? configPath : null) });
-  const reranker: Reranker | undefined =
-    options.reranker ?? (resolveRerankerName() === "off" ? undefined : createMsMarcoReranker());
+  const reranker: Reranker | undefined = options.reranker;
 
   /**
    * Resolves an agent's policy. A configured agent keeps its policy; an agent
@@ -1109,6 +1171,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
         private: DEFAULT_POLICY.private,
         hasGlobalAccess: DEFAULT_POLICY.hasGlobalAccess,
         inject: DEFAULT_POLICY.inject,
+        memory: DEFAULT_POLICY.memory,
       }
     );
   }
@@ -1119,6 +1182,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       name: policy.name,
       private: policy.private,
       hasGlobalAccess: policy.hasGlobalAccess,
+      memory: policy.memory,
       dataDir: root,
     };
   }
@@ -1160,12 +1224,17 @@ export function createEngine(options: EngineOptions = {}): Engine {
       real: request.meta?.dreamed === true ? false : true,
     };
 
+    const recordsFile = recordsFileFor(root, ns);
+    const twinBefore = activeTwin(readRecords(recordsFile), record.text);
+    if (twinBefore) return { ok: true, id: twinBefore.id, scope: record.scope, ns: nsLabel(ns), duplicate: true };
+
     // Embed BEFORE writing: a failing embedder must not leave a record without
     // a vector (fail-closed, D1) — the store is atomic on success.
     const vector = await active.embed(record.text);
 
-    const recordsFile = recordsFileFor(root, ns);
     const records = readRecords(recordsFile);
+    const twinAfter = activeTwin(records, record.text);
+    if (twinAfter) return { ok: true, id: twinAfter.id, scope: record.scope, ns: nsLabel(ns), duplicate: true };
     records.push(record);
     writeFileAtomic(recordsFile, records);
 
@@ -1177,7 +1246,17 @@ export function createEngine(options: EngineOptions = {}): Engine {
     return { ok: true, id: record.id, scope: record.scope, ns: nsLabel(ns) };
   }
 
+  let lastUnusedSweepMs = 0;
+  function sweepUnused(): void {
+    const nowMs = Date.now();
+    if (nowMs - lastUnusedSweepMs < UNUSED_SWEEP_EVERY_MS) return;
+    lastUnusedSweepMs = nowMs;
+    const retired = retireUnused(root, readMemoryMaxIdleDays(existsSync(configPath) ? configPath : null), nowMs);
+    if (retired > 0) archiveRetiredMemories(root);
+  }
+
   async function recallOp(policy: AgentPolicy, request: RecallRequest): Promise<RecallResult> {
+    sweepUnused();
     const requestedLimit = request.limit;
     const limit =
       typeof requestedLimit === "number" && Number.isInteger(requestedLimit) && requestedLimit > 0
@@ -1270,7 +1349,12 @@ export function createEngine(options: EngineOptions = {}): Engine {
         );
 
       // R9: `searchHybrid` is the ONE ranking implementation (D6/D7).
-      const result = await searchHybrid(legCorpus, query, limit, { embedder: active, reranker });
+      const halfLifeDays = readMemoryHalfLifeDays(existsSync(configPath) ? configPath : null);
+      const pool = halfLifeDays > 0 ? limit * RECENCY_POOL_FACTOR : limit;
+      const result = await searchHybrid(legCorpus, query, pool, { embedder: active, reranker });
+      const nowMs = Date.now();
+      const weighted = (hit: (typeof result.hits)[number]): number =>
+        hit.rrf * recencyWeight(hit.record.updatedAt, nowMs, halfLifeDays);
 
       // With the reranker ON, `searchHybrid` already returns the hits in the
       // reranker's order — that order is the authority and must be preserved
@@ -1282,7 +1366,8 @@ export function createEngine(options: EngineOptions = {}): Engine {
         result.reranked > 0
           ? result.hits
           : result.hits.slice().sort((a, b) => {
-              if (b.rrf !== a.rrf) return b.rrf - a.rrf;
+              const byWeight = weighted(b) - weighted(a);
+              if (byWeight !== 0) return byWeight;
               const feedbackA = Number(a.record.feedback?.useful) || 0;
               const feedbackB = Number(b.record.feedback?.useful) || 0;
               if (feedbackA !== feedbackB) return feedbackB - feedbackA;
@@ -1292,7 +1377,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
               return a.record.id < b.record.id ? -1 : a.record.id > b.record.id ? 1 : 0;
             });
 
-      ranked = ordered.map((hit) => ({
+      ranked = ordered.slice(0, limit).map((hit) => ({
         id: String(hit.record.id),
         score: hit.score,
         rrf: hit.rrf,
@@ -1326,6 +1411,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
         rrf: Number(hit.rrf.toFixed(6)),
         legs: hit.legs,
         score: Number(found.record.score) || 0,
+        updatedAt: String(found.record.updatedAt),
         ...(found.record.meta && Object.keys(found.record.meta).length > 0
           ? { meta: found.record.meta }
           : {}),
@@ -1409,8 +1495,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
       );
     }
 
-    // Count the signal. `updatedAt` and `score` are left untouched — they
-    // are ranking keys, and mutating them would corrupt the tie-break (§5).
+    // Count the signal. A useful memory is current again (USER, 2026-12-25): its `updatedAt` moves
+    // to now, so the age discount starts over. `score` is left untouched.
+    if (request.useful) record.updatedAt = new Date().toISOString();
     record.feedback = {
       useful: (record.feedback?.useful ?? 0) + (request.useful ? 1 : 0),
       useless: (record.feedback?.useless ?? 0) + (request.useful ? 0 : 1),
@@ -2482,7 +2569,6 @@ export function createEngine(options: EngineOptions = {}): Engine {
         const useful = bucket.reduce((sum, record) => sum + (record.feedback?.useful ?? 0), 0);
         const useless = bucket.reduce((sum, record) => sum + (record.feedback?.useless ?? 0), 0);
         if (useful > 0 || useless > 0) survivor.feedback = { useful, useless };
-        survivor.updatedAt = now;
         let retired = 0;
         for (const record of bucket) {
           if (record === survivor) continue;
@@ -2823,6 +2909,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
       throw new Error("core_memory: request must be an object");
     }
     if (request.op === "who") return whoOp(policy);
+    if (!policy.memory && MEMORY_OPS.has(request.op)) {
+      throw new Error(`core_memory ${request.op}: agent '${policy.name}' has its memory turned off (memory: false in the config)`);
+    }
     if (request.op === "store") return storeOp(policy, request);
     if (request.op === "recall") return recallOp(policy, request);
     if (request.op === "forget") return forgetOp(policy, request);
@@ -2843,7 +2932,8 @@ export function createEngine(options: EngineOptions = {}): Engine {
     resolvePolicy: requirePolicy,
     policies: () => [...policyByName.values()],
     memoriesPerContext: () => readMemoriesPerContext(existsSync(configPath) ? configPath : null),
+    compactionLearnings: () => readCompactionLearnings(existsSync(configPath) ? configPath : null),
+    promptLearnings: () => readPromptLearnings(existsSync(configPath) ? configPath : null),
     memoryTestSet: () => readMemoryTestSet(existsSync(configPath) ? configPath : null),
-    injectionLog: () => readInjectionLog(existsSync(configPath) ? configPath : null),
   };
 }

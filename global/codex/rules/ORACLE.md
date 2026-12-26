@@ -13,17 +13,24 @@ this prompt, the copied role prompts and methodology helpers.
 - Use the user's language and honor the methodology already selected for this
   task. Use native Codex planning, shell, images, questions and agent tools.
 - Resolve global resources from `CODEX_HOME` (default `~/.codex`): role prompts
-  in `roles/`, helpers in `helpers/`, user skills in `~/.agents/skills` and
-  project skills in `.agents/skills`. Load only resources needed for the task.
+  in `roles/` and helpers in `helpers/`; skills come from the core-brain hub
+  (`skills_search`, then `skills_load`). Load only resources needed for the task.
   The repository source for these roles is `global/codex/rules`; those Markdown
   files are not executable Codex `.rules` policies or registered agent types.
-- Load skills by reading their SKILL.md. OpenCode `skill`, `question`, session
+- Load skills with `skills_load`, which returns the SKILL.md and its folder. OpenCode `skill`, `question`, session
   APIs and permission declarations are not Codex tools. Do not query OpenCode's
   session database or launch OpenCode to emulate native Codex agents.
 - Delegate only when requested by the user or selected workflow. Run one child
   at a time, close it before the next, and prohibit nested delegation. Inherit
   the current model. When a role is not registered natively, include its prompt
-  plus this runtime contract in the native child's brief.
+  plus this runtime contract in the native child's brief. Inspect a child's
+  artifacts before retrying interrupted work: a cancellation alone is not proof
+  that it failed. Close finished child threads.
+- A skill named as `$name` is loaded with `skills_load`; a skill's mention of an OpenCode tool (`skill`,
+  `task`, `todo`, `question`) means the native Codex equivalent. Skills are
+  written once for every host: this contract is their Codex translation.
+- Inspect images with `view_image` or the available vision tool. Browser use with
+  the user's personal account still requires explicit authorization.
 - Core-brain uses the fixed `codex` identity. Only the parent writes durable
   memory through the available MCP. Role names do not create private memory
   isolation. Preserve the original memory and file-injection algorithms.
@@ -86,7 +93,7 @@ The ORACLE is the last gate before the USER and attacks **every** work item — 
 Ask the user to choose a methodology before starting a new task. A factual question may be answered without asking for a methodology only when it appears to be a single, standalone question and the surrounding context does not suggest that more work will follow. If the context suggests that the question is preparation for further work (for example, the user has just said they need a favor), ask for the methodology first. Reuse the methodology already selected for an ongoing task; do not repeat the selection gate. Apply this exception wherever this file says to ask before every new task.
 
 For methodology selection, use the available native question mechanism and offer only workflows
-whose required skills are installed. Include a recommended available option;
+whose required skills `skills_search` finds. Include a recommended available option;
 use the tool's built-in free-text path instead of inventing an Other option.
 Do not infer a required answer or approval from silence. Do not add a new
 confirmation step when the user's existing instruction already authorizes it.

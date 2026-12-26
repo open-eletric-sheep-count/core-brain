@@ -67,16 +67,15 @@ https://github.com/open-eletric-sheep-count/core-brain.git.
 Target CLI: <opencode | codex | another CLI name>.
 Checkout location: <choose a suitable local workspace or reuse my checkout>.
 
-1. Inspect the OS, shell, target CLI/version, Node, Python, existing skills,
+1. Inspect the OS, shell, target CLI/version, Node, existing skills,
    MCPs, hooks and memory paths. Read applicable local AGENTS.md instructions.
    Reuse an existing checkout after inspecting its branch and local changes;
    otherwise clone the Git repository to the selected directory. Preserve work.
-2. Read README.md, the root INSTALATION.md and install.sh --help. Check the
+2. Read README.md, the root INSTALATION.md and `npx @oesc/core-brain --help`. Check the
    target CLI's current official plugin/skill/MCP/hook documentation. Plan the
    steps and define focused tests before changing installation behavior.
-3. For OpenCode V2, run bash install.sh --host opencode --dry-run, then
-   bash install.sh --host opencode --install-runtime with the correct paths.
-   For Codex, use the same commands with --host codex. Reuse an already
+3. Run npx @oesc/core-brain install --clients <clients> --dry-run, then
+   npx @oesc/core-brain install --clients <clients> with the correct options. Reuse an already
    provisioned real runtime instead of reinstalling it unnecessarily. Select
    --memory-home, --runtime-dir, --models-dir and --skills-dir as needed.
    Full installation also installs global helpers and role prompts. For Codex,
@@ -107,11 +106,9 @@ Checkout location: <choose a suitable local workspace or reuse my checkout>.
    unavailable capability or remaining user trust step explicitly.
 ```
 
-The shared entry point is `bash install.sh --host opencode` or
-`bash install.sh --host codex`; the default host remains OpenCode for existing
-installations. Native Windows can invoke `python scripts/install_global.py`.
+The one entry point is `npx @oesc/core-brain`, on Linux, macOS and Windows.
 Each OpenCode plugin remains self-contained under `global/opencode/plugins/`.
-Codex uses `global/codex/adapters` and `global/codex/skills` rather
+Codex uses `global/codex/adapters` rather
 than loading the OpenCode plugin contract directly. See the manual for runtime
 provisioning, policy merging, backups, compatibility and rollback.
 
@@ -168,14 +165,45 @@ An **index of your own skills**, kept current by a watcher that rescans the conf
 changed. Agents can then **ask** which skill fits a task instead of every description being injected
 into every context.
 
+`skills_search` matches by **words and meaning**: each skill's points mix its word score (30%) with the
+similarity of its description to the question (70%, core-brain's multilingual model), so a question in
+other words or another language still finds the skill. The skills' vectors are kept in
+`~/.config/core-brain/skills.db` and recomputed only when a description's MD5 changes; without the
+model, the search answers by words alone.
+
+A skill folder may also hold **`search-questions.txt`**: five questions, one per line, the way someone
+asks for that task without the skill's name. Core Brain trains the search on them by itself, on the CPU,
+when the file first appears or changes, so a new skill is found as well as the old ones. Skills without
+it are installed after **one question**, asked through the main session (never a subagent): on «yes» a
+background subagent takes five skills at a time through the shell command the notice carries
+(`onboarding-cli.mts`), with a pause between batches
+(`skillsOnboardingPauseSeconds`, default 60), and the main session shows the progress every 10%, following the
+fixed templates of the `skill-onboarding` skill. A skill found only in a client's home folder (`~/.claude/skills`,
+`~/.agents/skills`, `~/.codex/skills`) is reported once.
+
 Installing the plugin is enough — it starts the watcher by itself, and **only one**: the lock and its PID
 stop a second session from starting a second copy. Nothing leaves the machine.
 
 **Where it looks** is configuration, not code: `plugins/skill-gateway/config.json` → `sources` (folders,
-first wins) and `intervalSeconds`. This public repository ships the default — `~/.config/opencode/skills`.
+first wins) and `intervalSeconds`. This public repository ships the default — `~/.config/core-brain/skills`, the folder the installer fills
+from `global/skills` (the one skills folder for every client).
 A private overlay replaces that file; pointing `sources` at one shared folder (for example
 `~/.config/skills`, used by OpenCode, Codex and anything else) makes one skills library serve every
 application, with no restart: the change lands within `intervalSeconds`.
+
+**Only skills in the `SKILL.md` standard are indexed.** A skill is a folder named after its id
+(lowercase, hyphens) holding a file named exactly `SKILL.md`, which opens with a YAML header:
+
+```markdown
+---
+name: <id, equal to the folder name>
+description: <what the skill does and when to use it>
+---
+```
+
+The description is the only text the search reads: write it in English, keep it under about 600
+characters, and put it between double quotes when it contains `: `. A folder without `SKILL.md` is
+skipped — `build` prints it — and the skill can never be found.
 
 **Access is focus, not security.** The same file can name, per skill, the **agents** that may see it
 (`skills.<id>.agents`); a skill absent from that map belongs to everyone, so a fresh install restricts
@@ -187,7 +215,7 @@ Contract, details and configuration: [`global/opencode/plugins/skill-gateway/`](
 
 The [Codex adapter](global/codex/adapters/context-inject/README.md) uses native
 `SessionStart` and `SubagentStart` hooks with the original file-loading engine.
-Install it independently with `bash install.sh --host codex --context-inject-only`.
+It is installed with the Codex client (`npx @oesc/core-brain install --clients codex`).
 By default it reads `roles/ORACLE.md` in the selected Codex home on root startup
 and after compaction, with complete context delivery. Full suite installation
 supplies the project-edited ORACLE and global helpers; injector-only installation
@@ -210,8 +238,7 @@ integrations shipped in this repository.
 ![How the memory is queried: two retrievers, RRF fusion, reranker, block](docs/diagrams/memory-retrieval.svg)
 
 The query goes through two independent retrievers — a **local multilingual encoder** (meaning) and
-**BM25** (terms) — whose rankings are fused by **RRF**, reordered by the local **ms-marco reranker**,
-and only then shaped into the block that enters the model's context (up to 5 global memories plus up
+**BM25** (terms) — whose rankings are fused by **RRF**, and only then shaped into the block that enters the model's context (up to 5 global memories plus up
 to 5 from the agent's own space). With **no query** — session start, when there is no prompt, no
 history and no speech — none of them runs: the block is ordered by strength (usefulness votes, then
 retrievals, then date).
@@ -269,6 +296,8 @@ a deliberate pen, never the rule.
 | key | default | what it does |
 |---|---|---|
 | `memoryMaxChars` | `650` | ceiling for one memory's text — `store`, the dream pass and the synthesis all refuse above it |
+| `labs` | `false` | master switch for the features still on trial (see [Labs](#labs--features-on-trial-off-by-default)) |
+| `passiveSkillMinSimilarity` | `0.7` | Labs: the similarity a skill must reach for the passive search to suggest it |
 | `dreams` | `false` | master switch for the dream pass (experimental, spends tokens) |
 | `dreamPerDay` | `1` | how many dream passes a day; `0` = never automatic |
 | `dreamIdleHours` | `4` | hours of rest before an automatic pass |
@@ -278,6 +307,10 @@ a deliberate pen, never the rule.
 | `synthesisWindowHours` | `48` | only **one side** of a pair must be younger than this; `0` = the whole living base |
 | `embedModel` | `multilingual-minilm` | the local encoder behind the vector leg (see below) |
 | `memoriesPerContext` | `5` | how many memories the automatic block carries per half |
+| `memoryHalfLifeDays` | `30` | a query recall halves a memory's weight for every N days since it last changed or was marked useful (`feedback useful` makes it current again); `0` turns the discount off |
+| `memoryMaxIdleDays` | `180` | a memory nobody changed nor marked useful for N days is retired and moved to the history (checked on `recall`, at most once an hour); `0` keeps every memory |
+| `compactionLearnings` | `false` | whether a compaction stores the learnings it finds in the discarded messages; off unless literally `true` (the carried block is not affected) |
+| `promptLearnings` | `false` | whether the USER's message stores the learnings it finds; off unless literally `true` |
 | `agents[]` | — | one row per agent: `name`, `private`, `hasGlobalAccess`, `inject` |
 
 **`embedModel`** is the local model that turns text into a vector (384 dimensions), and it is the
@@ -296,6 +329,20 @@ store.
 - Absent keys take the defaults `private:false`, `hasGlobalAccess:true`, `inject:false`; a row with
   `private:false` **and** `hasGlobalAccess:false` is invalid and **aborts the engine** — it would have
   nowhere to read or write.
+
+### Labs — features on trial, off by default
+
+Some features are still being measured before they become part of the suite. They live behind one
+switch, `"labs"` in the core-brain config (`~/.config/core-brain/config.json`), and run **only when it
+is literally `true`**. The installer writes `"labs": false` when the key is missing and never turns it
+on: a trial starts when someone switches it on, because the days before it are what the trial is
+compared with. The switch is read on every use, so changing it needs no reinstall and no restart.
+
+When a feature passes its trial it leaves Labs and runs always; the switch stays for the next one.
+
+| feature | what it does | how it is measured |
+|---|---|---|
+| Passive skill search ([skill-gateway](#22-skill-gateway--skill-gateway)) | every USER message is compared by meaning with the skills' descriptions; the skills that fit (`passiveSkillMinSimilarity`, 0.7) are suggested to the agent without it asking, and skill-usage's 30-minute reminder stays quiet | `~/.config/core-brain/logs/skill-passive.jsonl` against `skill-search.jsonl` and `skill-load.jsonl` |
 
 ### 4. Agents — the OESC team
 
@@ -325,23 +372,6 @@ loads the matching `METHODOLOGY_*` file when a methodology is chosen (Tico and
 Teco Think, scrum team, ORACLE does it all, A New Brain Storm, Batman e Robin);
 the `SUBAGENT-*` files carry the mandatory subagent rules (e.g. the ORACLE is the
 single channel to the USER).
-
----
-
-## Credits and thanks
-
-This suite is built on work by Robert C. Martin (`unclebob`), and thanks are due for it.
-
-- **`crapper`, `dryer`, `mutator`** — shipped as they are under the BSD Zero Clause License
-  (0BSD), which asks for nothing in return. They live in
-  [`global/opencode/tools/`](global/opencode/tools/) and provide the complexity, duplication
-  and mutation measurements the `clean-code-mode` skill requires.
-
-- **`clean-code-mode`** (`global/opencode/skills/clean-code-mode/`) — a similar version of his
-  `ub-mode` skill. That one carries no license, so it cannot be redistributed here; if it ever
-  gains one, prefer the original: <https://github.com/unclebob/ub-mode>
-
-No affiliation with or endorsement by the original author is implied.
 
 ---
 

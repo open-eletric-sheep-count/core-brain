@@ -6,15 +6,14 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { findSkills, type Skill } from "./skill-gateway.mts";
+import { INDEX_FILE, logSkillLoad, logSkillSearch, type Skill } from "./skill-gateway.mts";
+import { searchSkills } from "./skill-vectors.mts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATEWAY = join(HERE, "skill-gateway.mts");
-const INDEX_FILE = join(homedir(), ".local", "state", "opencode", "skills-index.json");
 const run = promisify(execFile);
 
 /** What a client needs to know before it looks at any tool; an MCP server sends it as `instructions`. */
@@ -27,6 +26,7 @@ const HELP = `Skills — find the instructions that fit a task, without loading 
 
   skills_search { query, limit? }  ranked skills for a query, best first
   skills_load   { skill }          the full instructions of one skill, and the folder they refer to
+                                   (the notice and the skill \`skill-onboarding\` say when)
   skills_help   {}                 this text
 
 Write the query in ENGLISH, as you would describe the task: "extract text from a pdf", "send an email".
@@ -100,8 +100,8 @@ async function refresh(intervalSeconds: number): Promise<void> {
   await building;
 }
 
-/** Runs one skill tool and returns its text; `null` when the name is not one of them. */
-export async function callSkillTool(name: string, args: Record<string, unknown>, agent = ""): Promise<string | null> {
+/** Runs one skill tool and returns its text; `null` when the name is not one of them. `client` names the caller in the search log. */
+export async function callSkillTool(name: string, args: Record<string, unknown>, agent = "", client = "mcp"): Promise<string | null> {
   if (name === "skills_help") return HELP;
   if (name !== "skills_search" && name !== "skills_load") return null;
 
@@ -118,7 +118,8 @@ export async function callSkillTool(name: string, args: Record<string, unknown>,
   if (name === "skills_search") {
     const query = String(args.query);
     const limit = Number.isInteger(args.limit) && Number(args.limit) > 0 ? Number(args.limit) : 5;
-    const found = findSkills(query, limit, (id) => allowed(id, agent, rules));
+    const found = await searchSkills(query, limit, (id) => allowed(id, agent, rules));
+    logSkillSearch({ client, query, hits: found });
     if (found.length === 0) return `nothing matches "${query}" — try other English words, or go on without a skill`;
     return found.map(({ skill }) => `${skill.id}\n  ${skill.description}`).join("\n\n");
   }
@@ -126,6 +127,8 @@ export async function callSkillTool(name: string, args: Record<string, unknown>,
   const id = String(args.skill);
   const skills: Skill[] = JSON.parse(readFileSync(INDEX_FILE, "utf8")).skills ?? [];
   const skill = skills.find((row) => row.id === id);
+  // Claude Code's loads are logged by its PostToolUse hook (skill-usage), which knows the session.
+  if (client !== "claude") logSkillLoad({ client, skill: id, via: "skills_load", found: Boolean(skill && allowed(id, agent, rules)) });
   // A hidden skill answers like one that does not exist: the answer must not confirm that it is there.
   if (!skill || !allowed(id, agent, rules)) throw new Error(`no skill called "${id}" — use an id that skills_search shows`);
   return `Skill folder: ${dirname(skill.path)} (relative paths below start there)\n\n${readFileSync(skill.path, "utf8")}`;

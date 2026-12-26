@@ -11,15 +11,15 @@
 //
 // No network, no dependency, no database: a JSONL file the USER can read with `cat`.
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  clocks, enabled, ensureState, noteToolUse, REMINDER_OPTIONS, REMINDER_TEXT, shouldRemind, skillName, STATE_DIR,
+  clocks, enabled, ensureState, knownSkills, noteToolUse, REMINDER_OPTIONS, REMINDER_TEXT, shouldRemind, skillName,
+  timedReminderOn,
+  STATE_DIR,
 } from "./rules.mts";
 
 const FIRST_SEEN_FILE = join(STATE_DIR, "skill-first-seen.json");
-const SKILLS_DIR = join(homedir(), ".config", "opencode", "skills");
 
 interface ToolEvent {
   tool?: string;
@@ -40,13 +40,11 @@ function rememberFirstSeen(): void {
     const known: Record<string, string> = existsSync(FIRST_SEEN_FILE)
       ? JSON.parse(readFileSync(FIRST_SEEN_FILE, "utf8"))
       : {};
-    if (!existsSync(SKILLS_DIR)) return;
     const today = new Date().toISOString().slice(0, 10);
     let changed = false;
-    for (const entry of readdirSync(SKILLS_DIR, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      if (known[entry.name] !== undefined) continue;
-      known[entry.name] = today;
+    for (const skill of knownSkills()) {
+      if (known[skill] !== undefined) continue;
+      known[skill] = today;
       changed = true;
     }
     if (changed) writeFileSync(FIRST_SEEN_FILE, JSON.stringify(known, null, 1));
@@ -71,7 +69,7 @@ export default {
           const session = event.sessionID ?? "";
           if (session.length === 0) return;
           const tool = event.tool ?? "";
-          const loaded = tool === "skill" ? skillName(event.input) : "";
+          const loaded = tool === "skill" ? { skill: skillName(event.input), client: "opencode", via: "skill" } : undefined;
           noteToolUse(session, { usesSkills: ["skill", "skills_search", "skills_load"].includes(tool), loaded });
         } catch {
           // Never throw into the tool call: a diary that breaks the work is worse than no diary.
@@ -85,7 +83,7 @@ export default {
       if (typeof synthetic !== "function") return;
       const now = Date.now();
       for (const [session, clock] of clocks) {
-        if (!shouldRemind(clock, now, REMINDER_OPTIONS)) continue;
+        if (!timedReminderOn() || !shouldRemind(clock, now, REMINDER_OPTIONS)) continue;
         clock.lastReminder = now;
         void synthetic({
           sessionID: session,
