@@ -29,13 +29,19 @@ cpSync(join(PLUGINS, "core-brain", "mcp"), join(home, "plugins", "core-brain", "
 // The passive search (skill-gateway/passive.mts) reads the model and the Labs switch from core-brain.
 cpSync(join(PLUGINS, "core-brain", "engine"), join(home, "plugins", "core-brain", "engine"), { recursive: true });
 cpSync(join(PLUGINS, "core-brain", "labs.mts"), join(home, "plugins", "core-brain", "labs.mts"));
+cpSync(join(PLUGINS, "core-brain", "update-check.mts"), join(home, "plugins", "core-brain", "update-check.mts"));
 writeFileSync(join(home, "plugins", "skill-gateway", "config.json"),
   JSON.stringify({ sources: ["~/skills"], skills: { "mail-secret": { agents: ["MAILER"] } } }));
 skill("pdf-tools", "Extract text from a pdf.");
 skill("mail-secret", "Sort the mail in a pdf.");
 
+mkdirSync(join(home, ".config", "core-brain"), { recursive: true });
+writeFileSync(join(home, ".config", "core-brain", "update-check.json"),
+  JSON.stringify({ installed: "1.0.0", latest: "99.0.0", checkedAt: new Date().toISOString() }));
+
 const child = spawn(process.execPath, [join(home, "plugins", "core-brain", "mcp", "http.mts")], {
-  env: { ...process.env, HOME: home, CORE_BRAIN_HOME: join(home, ".config", "core-brain"), CORE_BRAIN_MCP_PORT: String(PORT) }, stdio: ["ignore", "pipe", "inherit"],
+  env: { ...process.env, HOME: home, CORE_BRAIN_HOME: join(home, ".config", "core-brain"), CORE_BRAIN_MCP_PORT: String(PORT),
+    CORE_BRAIN_UPDATE_REGISTRY: "http://127.0.0.1:9/never" }, stdio: ["ignore", "pipe", "inherit"],
 });
 
 /** Plain http, because fetch does not let a test choose the Host header. */
@@ -83,6 +89,11 @@ try {
   check(codexTools.result.tools.some((row: { name: string }) => row.name === "skills_search"), "/mcp/codex lists the skill tools");
   const codexHook = await send(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi" }), {}, "POST", "/hook/codex/memory");
   check(codexHook.status === 200 && JSON.stringify(codexHook.body) === "{}", "/hook/codex/memory without a session answers empty");
+  const prompt = (session: string, extra: Record<string, string> = {}) => send(JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: session, prompt: "hi", ...extra }), {}, "POST", "/hook/codex/memory");
+  const told = (answer: { body: any }) => String(answer.body?.hookSpecificOutput?.additionalContext ?? "");
+  check(told(await prompt("upd-1")).includes("[core-brain:update] Core Brain 99.0.0 is out"), "a main session hears that a newer version is out");
+  check(!told(await prompt("upd-1")).includes("[core-brain:update]"), "and hears it only once");
+  check(!told(await prompt("upd-2", { agent_id: "sub" })).includes("[core-brain:update]"), "a subagent never hears it");
 
   const first = await tool("skills_search", { query: "pdf" });
   check(/pdf-tools/.test(first), "a search builds the missing index and finds the skill");

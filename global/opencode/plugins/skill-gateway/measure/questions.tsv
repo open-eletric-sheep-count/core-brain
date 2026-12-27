@@ -1,0 +1,41 @@
+expected	kind	query
+a-new-brain-storm	near	brainstorm with persona subagents
+a-new-brain-storm	near	menu option 4 multi-agent brainstorm
+a-new-brain-storm	near	personas grade each slice brief
+a-new-brain-storm	para	generate ideas with several opinionated reviewers
+a-new-brain-storm	para	team debate to explore a product idea
+batman-and-robin	near	menu option 5 Batman and Robin
+batman-and-robin	near	ORACLE owns the what developer owns the how
+batman-and-robin	near	contract brief acceptance criteria developer
+batman-and-robin	para	pair flow lead and implementer
+batman-and-robin	para	delegate coding with scope and verification
+core-brain-create-memories	near	create memory records from conversation
+core-brain-create-memories	near	memory extraction record authoring
+core-brain-create-memories	near	improve core-brain memories
+core-brain-create-memories	para	turn this document into memories
+core-brain-create-memories	para	write good memories from notes
+core-brain-memory	near	persistent memory core_memory
+core-brain-memory	near	store corrections preferences conventions
+core-brain-memory	near	recall memory core-brain
+core-brain-memory	para	remember this for next time
+core-brain-memory	para	how do I save a preference
+core-brain-session-end	near	session end learnings memories
+core-brain-session-end	near	extract durable learnings end of session
+core-brain-session-end	near	save corrections at session end
+core-brain-session-end	para	wrap up and keep what we learned
+core-brain-session-end	para	before closing save the lessons
+dream	near	dream pass consolidate episodes
+dream	near	episodes into memories
+dream	near	load the skill dream
+dream	para	nightly memory consolidation
+dream	para	summarize what happened into lasting memories
+telescope	near	research verify subject
+telescope	near	verified overview academic technical
+telescope	near	telescope research report
+telescope	para	find out the truth about this topic
+telescope	para	look up sources and check facts
+skill-onboarding	near	the message has a skill-onboarding notice
+skill-onboarding	near	templates to show the skills installation progress
+skill-onboarding	near	worker installs each skill and writes its questions
+skill-onboarding	para	some new skills are waiting to be set up
+skill-onboarding	para	leave the skills setup for later

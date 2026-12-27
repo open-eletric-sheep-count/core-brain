@@ -83,7 +83,7 @@ function config(): string[] {
 }
 
 /** The name and description of one SKILL.md, from its front matter when it has one. */
-function describe(folder: string, id: string): Skill | null {
+export function describe(folder: string, id: string): Skill | null {
   const manifest = join(folder, "SKILL.md");
   if (!existsSync(manifest)) return null;
   const text = readFileSync(manifest, "utf8");

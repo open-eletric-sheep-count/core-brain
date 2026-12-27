@@ -398,6 +398,19 @@ test("a rejected update names the non-offending changes it discarded", async () 
 // 8. remove — mixed ids, then removing the last item.
 // ---------------------------------------------------------------------------
 
+test("a remove that removes nothing says so and changes nothing", async () => {
+  const sessionID = "remove-nothing";
+  seed(sessionID, [makeItem(1), makeItem(2)]);
+  const nothing = "TODO: nothing was removed — pass the ids as items: [{ id }]. Nothing was changed.";
+  assert.equal(await run(sessionID, { op: "remove", ids: [1] }), nothing);
+  assert.equal(await run(sessionID, { op: "remove" }), nothing);
+  assert.equal(
+    await run(sessionID, { op: "remove", items: [{ id: 99 }] }),
+    `${nothing}\nissues: id 99: not in the list`,
+  );
+  assert.deepEqual(loadOk(sessionID).items.map((it) => it.id), [1, 2]);
+});
+
 test("remove deletes the valid ids and reports the invalid ones", async () => {
   const sessionID = "remove-mixed";
   seed(sessionID, [makeItem(1), makeItem(2), makeItem(3)]);

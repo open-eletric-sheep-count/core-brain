@@ -1,6 +1,6 @@
 ---
 name: dream
-description: Consolidate episodes into memories — the dream pass. Use when the scheduler calls it ("load the skill dream") or when the USER asks to dream. Reads the episodes that never produced a memory, decides what is worth keeping, writes the memories with the core_memory tool, and records the dream.
+description: "Consolidate episodes into memories — the dream pass. Reads the episodes that never produced a memory, decides what is worth keeping, writes the memories with the core_memory tool, and records the dream. Use when the scheduler calls it (\"load the skill dream\") or when the USER asks to dream."
 ---
 
 # dream

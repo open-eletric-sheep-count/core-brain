@@ -1,0 +1,5 @@
+write a good memory record from this conversation
+extract decisions and preferences from a document into memory
+review proposed memories before storing them
+how should the rationale field of a memory be written
+criar memórias a partir desta conversa

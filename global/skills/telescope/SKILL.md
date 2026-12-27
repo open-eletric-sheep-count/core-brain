@@ -1,6 +1,6 @@
 ---
 name: telescope
-description: Use when the USER (via ORACLE) asks to research, verify, or get a verified overview of a subject at a declared level (academic or technical). Produces one dated, confidence-scored Markdown report. Not for quick lookups, email, or scheduling.
+description: "Researches a subject end-to-end at a declared level (academic or technical) and produces one dated, confidence-scored Markdown report. Not for quick lookups, email, or scheduling. Use when the USER (via ORACLE) asks to research, verify, or get a verified overview of a subject."
 ---
 
 # telescope

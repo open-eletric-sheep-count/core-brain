@@ -112,7 +112,18 @@ test("install opens with the Core Brain logo: plain text when the output is not 
     const logo = readFileSync(path.join(path.dirname(BIN), "..", "docs", "images", "logo.txt"), "utf8");
     assert.ok(output.startsWith(logo), "the logo is the first thing the user sees");
     assert.ok(!output.includes("\x1b["), "no colour codes outside a terminal");
+    const { version } = JSON.parse(readFileSync(path.join(path.dirname(BIN), "..", "package.json"), "utf8"));
+    assert.ok(output.slice(logo.length).trimStart().startsWith(`Core Brain v${version}`), "the version comes under the logo");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("npm run build raises the patch and keeps the plugin's VERSION equal to package.json", async () => {
+  const root = path.join(path.dirname(BIN), "..");
+  const { nextPatch, VERSION_FILE } = await import(path.join(root, "scripts", "build.mjs"));
+  assert.equal(nextPatch("1.3.0"), "1.3.1");
+  assert.equal(nextPatch("2.9.9"), "2.9.10");
+  const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.equal(readFileSync(VERSION_FILE, "utf8").trim(), version, "VERSION is written by the build, never by hand");
 });

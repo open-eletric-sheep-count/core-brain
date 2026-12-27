@@ -1,6 +1,6 @@
 ---
 name: core-brain-memory
-description: Persistent memory for AI agents backed by the core-brain store (core_memory). Store corrections, preferences, and conventions as they happen; close replies with a short learnings digest; recall relevant knowledge before acting; give feedback and retire stale records. Use every session — memory is a continuous layer, not a feature you toggle.
+description: "Persistent memory for AI agents backed by the core-brain store (core_memory). Store corrections, preferences, and conventions as they happen; close replies with a short learnings digest; recall relevant knowledge before acting; give feedback and retire stale records. Memory is a continuous layer, not a feature you toggle. Use when starting any session, recalling earlier work, decisions or conventions, or storing what was learned."
 ---
 
 # Core-Brain Memory

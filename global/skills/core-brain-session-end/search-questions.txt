@@ -1,0 +1,5 @@
+wrap up the session and save what was learned
+the user said thanks we are done, record the learnings
+extract durable corrections and preferences at the end of a conversation
+what should I remember before the context window closes
+encerrar a sessão e guardar o aprendizado

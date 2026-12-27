@@ -1,6 +1,6 @@
 ---
 name: batman-and-robin
-description: Use when the USER selects menu option 5 "Batman and Robin". The ORACLE (Batman) owns the WHAT — scope, contracts, allowed areas, acceptance criteria, verification, USER channel — and does NOT implement; the DEVELOPER (Robin, Mode B) owns the HOW and implements everything from a contract brief, with real autonomy. Serial dispatches, no ARCHITECT, no tribunal.
+description: "Delivery methodology split as WHAT vs HOW: the ORACLE (Batman) owns scope, contracts, allowed areas, acceptance criteria, verification and the USER channel, and does NOT implement; the DEVELOPER (Robin, Mode B) owns the HOW and implements everything from a contract brief, with real autonomy. Serial dispatches, no ARCHITECT, no tribunal. Use when the USER selects menu option 5 \"Batman and Robin\"."
 ---
 
 # Batman and Robin

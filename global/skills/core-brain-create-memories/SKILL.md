@@ -1,6 +1,6 @@
 ---
 name: core-brain-create-memories
-description: Create or improve core-brain memory records from conversations, documents, decisions, observations, and explicit preferences. Use for memory extraction, record authoring, or reviewing proposed memories, including self and global targets. Ordinary recall of existing memories does not require this skill.
+description: "Create or improve core-brain memory records from conversations, documents, decisions, observations, and explicit preferences, including self and global targets. Ordinary recall of existing memories does not require this skill. Use when extracting memories, authoring memory records, or reviewing proposed memories."
 ---
 
 # Create Core-Brain Memories

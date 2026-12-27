@@ -5,18 +5,88 @@ Newest on top.
 
 ## [Unreleased]
 
+- **A newer Core Brain is offered to the USER (2026-12-26).** The service looks at npm every hour
+  (`update-check.mts`; never with `CORE_BRAIN_OFFLINE=1`; without internet it logs and tries the next hour)
+  and keeps what it found in `<data root>/update-check.json`. Each main session, never a subagent, is told
+  once per version, through the same channels as the skill onboarding (the service's Claude and Codex
+  hooks, the OpenCode skill-gateway plugin): the agent asks the USER whether to install it, runs
+  `npx -y @oesc/core-brain@<version> update` on a yes, and discusses a permission failure with the USER.
+  `CORE_BRAIN_UPDATE_REGISTRY` points the look at another registry. New suites
+  `test/update-check.selftest.mts` and `skill-gateway/test/update-notice.selftest.mts` in `check.sh`; the
+  hook path is covered in `mcp/test/http.selftest.mts`.
+
+- **Memory search: Portuguese and Spanish function words are not a subject (2026-12-26).** The word search
+  dropped only English function words, so «com», «para» or «con» matched every memory written in those
+  languages, and the same memories came back for almost any message. `STOP_WORDS` in `engine/fts.ts`
+  now has the Portuguese and Spanish ones too (`TOKENIZER_VERSION` 5); new suite `test/stopwords.selftest.mts`
+  in `check.sh`.
+
+- **todo-list: a remove that removes nothing says so (2026-12-26).** With no valid id (no `items`, an
+  unknown field such as `ids`, or only ids not in the list) it answers «TODO: nothing was removed — pass
+  the ids as items: [{ id }]. Nothing was changed.» instead of «TODO updated (items removed).».
+
+- **`npm run build` raises the patch, not the minor (2026-12-26).** 1.3.0 → 1.3.1 (`nextPatch` in
+  `scripts/build.mjs`); the minor and the major change by hand.
+
+- **The training rests by itself; the skills' installation no longer pauses (2026-12-26).** The rest moved
+  to where the CPU is spent: the skill-search training (embedding the skills and the questions, and every
+  pass) rests `trainingRestPercent` of its time on one processor (10 by default, in the skill-gateway
+  `config.json`), divided by the machine's processors — 10% on one, under 1% on twelve — so the machine
+  slows a little instead of freezing for seconds. Only the service trains now: a search never does, so
+  the training never runs inside an OpenCode process. The service runs one step below normal priority
+  (`mcp/low-priority.mts`, imported first, so every thread it starts inherits it); not the lowest,
+  because it also answers every prompt's hooks. `skillsOnboardingPauseSeconds` is gone: the worker gets
+  the next batch at once.
+
+- **Skill-search gate (2026-12-26).** `skill-gateway/measure/measure.mts` indexes core-brain's own 8
+  skills into a throwaway hub, trains them from zero on their `search-questions.txt`, asks the 40
+  questions of `measure/questions.tsv` (never used in training) and fails when any figure falls below
+  `measure/baseline.json`; `--save` raises the baseline after an improvement. `check.sh` runs it. Proven:
+  word weight 0.9 instead of 0.3 fails it («para first: 68.8% < 75%»). `describe` in `skill-gateway.mts`
+  is now exported, so the gate indexes a folder the same way the build does.
+- **A new install starts with core-brain's skills already trained (2026-12-26).** `npm run build` writes
+  `skill-gateway/seed/skills.db`, core-brain's own skills embedded and trained from zero; a hub with no
+  `skills.db` copies it on the first search, so only the USER's own skills are embedded and trained on the
+  machine. An existing `skills.db` is never replaced. Proven on a simulated new install with core-brain's 8
+  skills and one personal skill: with the seed the 8 come straight from it and only the personal one is
+  trained; without it all 9 are trained. Pinned by `skill-gateway/test/seed.selftest.mts` (fails without
+  the seed code), now part of `check.sh`.
+- **Numbers measured on one USER's private skills taken out (2026-12-26).** The CHANGELOG, the comments in
+  `skill-vectors.mts` and the `skill-onboarding` skill say what was measured without those figures: they
+  depend on the collection measured, and the gate in `measure/` holds the figures that every machine
+  reproduces.
+
+- **Training remembers its recipe (2026-12-26).** Each skill stores the steps and passes it was trained
+  with; a skill trained with another recipe has its training reset and is trained again by the service, so
+  no one has to delete `skills.db` when the recipe changes. The recipe stays 0.05/0.01/0.02 x8: trained
+  on the skills' own questions and tested on questions the training never saw, it beats no training and
+  stays level after 8 passes; bigger steps rose a little more but were kept out. The reset also drops
+  what the search had learned from corrections (`learnSkill`) under another recipe.
+- **The skills' installation belongs to the session that started it (2026-12-26).** Only the session that
+  said «start» sees the progress and DONE; any other main session hears once, with no numbers, the new
+  ELSEWHERE template («the installation already started in another session»). Before, any session could
+  get the next 10% step, which looked like a second installation. Every read-change-write of the onboarding
+  state now runs under a lock file created with O_EXCL: four `start` at the same instant launch exactly one
+  worker (measured: without the lock the test failed 2 runs out of 3).
+- **One version, raised by `npm run build` (2026-12-26).** `package.json` is the single source of the
+  version: `npm run build` raises its minor (1.2.0 → 1.3.0) and writes the same number to the plugin's
+  `VERSION`, which the installers copy to the home. Before, `package.json` said 1.0.1 and `VERSION` said
+  1.2.0; both start again at 1.3.0. The installer prints «Core Brain v<version>» under the logo, and the
+  `[skill-onboarding]` notice carries the installed version: every template of the `skill-onboarding`
+  skill now opens with a HEADER — the logo, the banner and the version.
 - **Skills train the search on their own questions, and new skills are onboarded in batches
   (2026-12-25).** A skill folder may hold `search-questions.txt` (one question per line): when it first
-  appears or changes, Core Brain trains `skills_search` on it by itself, on the CPU, in the background.
-  The training steps are smaller (0.05 toward, 0.01 confirm, 0.02 away, 8 passes): measured on 535
-  questions over 1 to 10 passes, the old steps (0.2/0.05/0.1) peaked at 2 passes and then fell below no
-  training (71.8% at 10), the new ones rose to 77.4% (no training: 75.5%) and stayed there. Skills without
+  appears or changes, the service trains `skills_search` on it by itself within 30 seconds, on the CPU, in
+  the background, without waiting for a search.
+  The training steps are smaller (0.05 toward, 0.01 confirm, 0.02 away, 8 passes): measured over 1 to 10
+  passes, the old steps (0.2/0.05/0.1) peaked at 2 passes and then fell below no training, the new ones
+  rose and stayed there. Skills without
   that file are installed after **one question** to the USER, asked through a **main session only** (never
   a subagent) and repeated on every main message until it is answered. On «yes» the main session launches
   a **background subagent** that takes 5 skills at a time through a shell command the notice carries
   (`onboarding-cli.mts start` | `later` | `next` | `skip` | `status`; a shell command and not an MCP tool,
   because a session that connected before the update never sees a new tool), with a pause between batches (`skillsOnboardingPauseSeconds`
-  in the plugin's `config.json`, default 60), while the main session shows the progress every 10%; a
+  in the plugin's `config.json`, default 10: measured 2026-12-26, a batch takes 10–30 s of work and the training barely uses the CPU), while the main session shows the progress every 10%; a
   worker quiet for 30 minutes is reported as stalled; skills that cannot be written are listed at the end;
   a skill found only in `~/.claude/skills`, `~/.agents/skills` or `~/.codex/skills` is reported once. The
   fixed wording, with the logo, is in the new skill `skill-onboarding`. State:
@@ -30,8 +100,8 @@ Newest on top.
   restart does not run the model for every skill. Each skill's points mix its word score (30%, scaled
   to the best word hit) with the cosine of its meaning (70%, core-brain's multilingual model), so an
   exact name still wins and a question in other words or another language finds the skill too. Without
-  the model, the search falls back to words alone. Measured on 535 questions: the expected skill came
-  first 75.5% of the time (words alone 68.8%), and 44.9% for questions in other words (30.4%). Pinned
+  the model, the search falls back to words alone. Measured: words and meaning together put the expected
+  skill first more often than words alone, most of all for questions in other words. Pinned
   by `skill-gateway/test/vectors.selftest.mts`, now part of `check.sh`.
 - **The skill search can be trained (2026-12-25).** `learnSkill(question, correctSkill)` in
   `skill-gateway/skill-vectors.mts` moves the right skill's vector toward the question (0.2 when it

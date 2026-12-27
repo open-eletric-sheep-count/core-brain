@@ -12,33 +12,47 @@
 // appears and whenever that file changes, so a new skill never starts behind the trained ones.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { createConfiguredEmbedder, type Embedder } from "../core-brain/engine/embedder.ts";
 import { findSkills, index, INDEX_FILE, type Hit, type Skill } from "./skill-gateway.mts";
 
 export const VECTORS_FILE = join(dirname(INDEX_FILE), "skills.db");
+const HERE = dirname(fileURLToPath(import.meta.url));
+/** core-brain's own skills, embedded and trained by `npm run build`: a new install starts from them. */
+export const SEED_FILE = join(HERE, "seed", "skills.db");
 /**
- * How much the words weigh against the meaning. Measured on 535 questions (2026-12-25): 0.3 gave the
- * expected skill first 75.5% of the time (words alone 68.8%, meaning alone 61.7%, rank fusion 70.7%).
+ * Share of the training time spent resting, for one processor (USER, 2026-12-26): divided by the
+ * processors, so one processor rests 10% and twelve rest under 1%. The machine slows a little instead of
+ * freezing for seconds. `trainingRestPercent` in this plugin's config.json changes it.
+ */
+const DEFAULT_REST_PERCENT = 10;
+/** Rests shorter than this are added up instead of slept, so the training does not stop thousands of times. */
+const SHORTEST_REST_MS = 5;
+/**
+ * How much the words weigh against the meaning (measured 2026-12-25): 0.3 put the expected skill first
+ * more often than words alone, meaning alone or rank fusion. The gate in measure/ keeps it there.
  */
 const WORD_WEIGHT = 0.3;
 /**
- * Training steps, measured on 535 questions with a 5-way split over 1 to 10 passes (2026-12-25): steps
- * of 0.2/0.05/0.1 peaked at 2 passes and then fell below no training (71.8% at 10); these smaller ones
- * rose steadily to 77.4% (no training: 75.5%) and stayed there.
+ * Training steps, measured over 1 to 12 passes (2026-12-25 and 2026-12-26): steps of 0.2/0.05/0.1 peak
+ * early and then fall below no training; these smaller ones rise steadily and stay level after 8 passes.
+ * The USER kept these (2026-12-26).
  */
 const STEP_TOWARD = 0.05;
 const STEP_CONFIRM = 0.01;
 const STEP_AWAY = 0.02;
-/** Passes over a skill's own questions; the same measure levelled off at 8. */
 const AUTO_PASSES = 8;
+/** Stored with each skill's questions: a skill trained with another recipe is trained again from zero. */
+const TRAINING_RECIPE = `steps ${STEP_TOWARD}/${STEP_CONFIRM}/${STEP_AWAY} x${AUTO_PASSES}`;
 export const QUESTIONS_FILE = "search-questions.txt";
 
 type Vector = number[];
 interface Face { base: Vector; shift: Vector }
-interface Stored { faces: Map<string, Face>; stamp: number; model: string }
+interface Stored { faces: Map<string, Face>; stamp: string; model: string; pending: Pending[] }
 export interface Lesson { query: string; correct: string; before: string | null }
 interface Pending { id: string; questions: string[]; md5: string }
 
@@ -53,9 +67,56 @@ const plus = (a: Vector, b: Vector, k = 1) => a.map((value, i) => value + k * b[
 const unit = (v: Vector) => { const length = Math.hypot(...v) || 1; return v.map((value) => value / length); };
 const faceOf = (face: Face) => unit(plus(face.base, face.shift));
 const indexStamp = () => (existsSync(INDEX_FILE) ? statSync(INDEX_FILE).mtimeMs : 0);
+/** The index's age plus every skill's questions file: writing only search-questions.txt must count. */
+function stampOf(skills: Skill[]): string {
+  const asked = skills.map((skill) => {
+    const file = join(dirname(skill.path), QUESTIONS_FILE);
+    return existsSync(file) ? statSync(file).mtimeMs : 0;
+  });
+  return `${indexStamp()}:${asked.join(",")}`;
+}
 const modelOf = (embedder?: Embedder) => embedder ?? (defaultEmbedder ??= createConfiguredEmbedder());
 
+/** How long to rest after `workedMs` of work so that rest is `percent` of the time on one processor. */
+export function restMs(workedMs: number, percent: number, processors: number): number {
+  const share = Math.min(0.9, Math.max(0, percent) / 100 / Math.max(1, processors));
+  return (workedMs * share) / (1 - share);
+}
+
+function restPercent(): number {
+  try {
+    const value = JSON.parse(readFileSync(join(HERE, "config.json"), "utf8")).trainingRestPercent;
+    return Number.isFinite(value) && value >= 0 ? value : DEFAULT_REST_PERCENT;
+  } catch {
+    return DEFAULT_REST_PERCENT;
+  }
+}
+
+/** Call it after each piece of work: it owes a rest in proportion to the time worked and takes it. */
+function pacer(): () => Promise<void> {
+  const percent = restPercent();
+  const processors = availableParallelism();
+  let since = performance.now();
+  let owed = 0;
+  return async () => {
+    owed += restMs(performance.now() - since, percent, processors);
+    if (owed >= SHORTEST_REST_MS) {
+      await new Promise((resolve) => setTimeout(resolve, owed));
+      owed = 0;
+    }
+    since = performance.now();
+  };
+}
+
+/** A hub with no skills.db yet gets the seed; an existing one, trained by its USER, is never replaced. */
+export function seedVectors(seed = SEED_FILE): boolean {
+  if (existsSync(VECTORS_FILE) || !existsSync(seed)) return false;
+  copyFileSync(seed, VECTORS_FILE);
+  return true;
+}
+
 function open(): DatabaseSync {
+  seedVectors();
   const db = new DatabaseSync(VECTORS_FILE);
   db.exec("CREATE TABLE IF NOT EXISTS skill_vectors (id TEXT PRIMARY KEY, md5 TEXT NOT NULL, model TEXT NOT NULL, vec TEXT NOT NULL)");
   const columns = db.prepare("PRAGMA table_info(skill_vectors)").all() as { name: string }[];
@@ -68,7 +129,7 @@ function questionsOf(skill: Skill): { questions: string[]; md5: string } | null 
   const file = join(dirname(skill.path), QUESTIONS_FILE);
   if (!existsSync(file)) return null;
   const text = readFileSync(file, "utf8");
-  return { questions: text.split("\n").map((line) => line.trim()).filter(Boolean), md5: md5(text) };
+  return { questions: text.split("\n").map((line) => line.trim()).filter(Boolean), md5: `${TRAINING_RECIPE} ${md5(text)}` };
 }
 
 /**
@@ -84,16 +145,19 @@ async function sync(skills: Skill[], embedder: Embedder): Promise<{ faces: Map<s
     const faces = new Map<string, Face>();
     const pending: Pending[] = [];
     const upsert = db.prepare("INSERT OR REPLACE INTO skill_vectors (id, md5, model, vec, shift, questions_md5) VALUES (?, ?, ?, ?, ?, ?)");
+    const rest = pacer();
     for (const skill of skills) {
       const text = textOf(skill);
       const hash = md5(text);
       const row = known.get(skill.id);
       const sameModel = row?.model === embedder.id;
       const base = row && sameModel && row.md5 === hash ? JSON.parse(row.vec) : await embedder.embed(text);
-      const shift = sameModel && row?.shift ? JSON.parse(row.shift) : base.map(() => 0);
-      const trainedOn = sameModel ? row?.questions_md5 ?? null : null;
-      if (!row || !sameModel || row.md5 !== hash) upsert.run(skill.id, hash, embedder.id, JSON.stringify(base), JSON.stringify(shift), trainedOn);
+      const oldRecipe = Boolean(row?.questions_md5) && !row!.questions_md5!.startsWith(`${TRAINING_RECIPE} `);
+      const shift = sameModel && row?.shift && !oldRecipe ? JSON.parse(row.shift) : base.map(() => 0);
+      const trainedOn = sameModel && !oldRecipe ? row?.questions_md5 ?? null : null;
+      if (!row || !sameModel || row.md5 !== hash || oldRecipe) upsert.run(skill.id, hash, embedder.id, JSON.stringify(base), JSON.stringify(shift), trainedOn);
       faces.set(skill.id, { base, shift });
+      await rest();
       const own = questionsOf(skill);
       if (own && own.md5 !== trainedOn) pending.push({ id: skill.id, ...own });
     }
@@ -106,17 +170,25 @@ async function sync(skills: Skill[], embedder: Embedder): Promise<{ faces: Map<s
 }
 
 async function skillFaces(embedder: Embedder): Promise<Map<string, Face>> {
-  const stamp = indexStamp();
+  const stamp = stampOf(index());
   if (stored && stored.stamp === stamp && stored.model === embedder.id) return stored.faces;
   const { faces, pending } = await sync(index(), embedder);
-  stored = { faces, stamp, model: embedder.id };
-  if (pending.length > 0) training = training.then(() => trainOwnQuestions(pending, embedder));
+  stored = { faces, stamp, model: embedder.id, pending };
   return faces;
 }
 
-/** Resolves when the background training of skills' own questions has finished. */
-export function trainingDone(): Promise<void> {
-  return training;
+/**
+ * Trains the skills whose search-questions.txt is new or changed. Only the service calls it, on a timer
+ * and at low priority: a search never trains, so the training never runs inside a client's process.
+ * Nothing to train costs one stat per skill.
+ */
+export async function trainNewQuestions(embedder?: Embedder): Promise<void> {
+  const model = modelOf(embedder);
+  await skillFaces(model);
+  const pending = stored?.pending ?? [];
+  if (stored) stored.pending = [];
+  if (pending.length > 0) training = training.then(() => trainOwnQuestions(pending, model));
+  await training;
 }
 
 async function trainOwnQuestions(pending: Pending[], embedder: Embedder): Promise<void> {
@@ -186,9 +258,11 @@ async function train(answers: { query: string; correct: string }[], passes: numb
   for (const answer of answers) {
     if (!faces.has(answer.correct)) throw new Error(`learnSkill: there is no skill '${answer.correct}' in the index`);
   }
+  const rest = pacer();
   const prepared = [];
   for (const answer of answers) {
     prepared.push({ ...answer, question: await embedder.embed(answer.query), words: wordScores(answer.query, () => true) });
+    await rest();
   }
   const lessons: Lesson[] = [];
   const changed = new Set<string>();
@@ -203,6 +277,7 @@ async function train(answers: { query: string; correct: string }[], passes: numb
       };
       toward(lesson.correct, before === lesson.correct ? STEP_CONFIRM : STEP_TOWARD);
       if (before && before !== lesson.correct) toward(before, -STEP_AWAY);
+      await rest();
     }
   }
   const db = open();

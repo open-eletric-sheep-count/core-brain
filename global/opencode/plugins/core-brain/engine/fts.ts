@@ -2,10 +2,11 @@
 //
 // Provenance (as cited in docs/specs/fatia1-engine-plan.md §3 D2):
 //   source: @plur-ai/core@0.21.0 dist/chunk-TMRCNWX6.js lines 1-179 (`// src/fts.ts`).
-//   verbatim: STOP_WORDS, MIN_TOKEN_LENGTH, TOKENIZER_VERSION, SPACELESS_RUN,
+//   verbatim: MIN_TOKEN_LENGTH, SPACELESS_RUN,
 //     MAX_SPACELESS_RUN_CHARS, DENSE_SCRIPT, ftsTokenize, termMatches,
 //     computeIdf, ftsScore (BM25_K1 = 1.2, BM25_B = 0.75), searchEngrams.
-//   adapted for core-brain: `engramSearchText` -> `recordSearchText` (core-brain
+//   adapted for core-brain: STOP_WORDS (Portuguese and Spanish added), TOKENIZER_VERSION 5;
+//     `engramSearchText` -> `recordSearchText` (core-brain
 //     `MemoryRecord` carries `text` + `meta`, not PLUR's engram fields);
 //     `searchEngrams` -> `searchRecords` (same signature/behaviour); params and
 //     `engram`/`engrams` renamed to `record`/`records`; `searchRecordScores`
@@ -17,7 +18,11 @@
 //
 // This module is pure: no imports, no store coupling, no I/O.
 
-/** English function words dropped before scoring (source line 3). */
+/**
+ * Function words dropped before scoring: PLUR's English list (source line 3), then Portuguese and
+ * Spanish. Measured 2026-12-26: with English only, «com» matched every Portuguese memory, so the same
+ * memories came back for almost any Portuguese message. Words under MIN_TOKEN_LENGTH never reach it.
+ */
 export const STOP_WORDS: ReadonlySet<string> = new Set([
   "the",
   "and",
@@ -44,12 +49,22 @@ export const STOP_WORDS: ReadonlySet<string> = new Set([
   "could",
   "may",
   "might",
+  // Portuguese
+  "com", "para", "pra", "pro", "por", "que", "não", "nao", "mas", "como", "mais", "aos", "das", "dos",
+  "nas", "nos", "num", "numa", "uma", "umas", "uns", "você", "voce", "vocês", "ele", "ela", "eles",
+  "elas", "isso", "isto", "esse", "essa", "este", "esta", "aqui", "ali", "também", "tambem", "então",
+  "entao", "porque", "quando", "onde", "qual", "quem", "meu", "minha", "seu", "sua", "pelo", "pela",
+  "foi", "ser", "ter", "tem", "está", "estou", "vai", "vou", "pode", "sim", "já", "só", "até", "ate",
+  "sem", "sobre", "depois", "antes", "ainda", "muito", "bem", "tudo", "nada",
+  // Spanish
+  "con", "los", "las", "del", "unos", "unas", "pero", "más", "eso", "esto", "ese", "esa", "aquí",
+  "hay", "muy", "cuando", "donde", "quien", "sus", "les", "sin", "todo", "usted", "ustedes",
 ]);
 
 export const MIN_TOKEN_LENGTH = 2;
 
 /** Bumped by PLUR whenever the tokenizer output changes (source line 31). */
-export const TOKENIZER_VERSION = 4;
+export const TOKENIZER_VERSION = 5;
 
 /** Runs of CJK/Thai/Khmer/Lao/Myanmar scripts with no spaces (source line 32). */
 export const SPACELESS_RUN = /[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Thai}\p{Script_Extensions=Khmer}\p{Script_Extensions=Lao}\p{Script_Extensions=Myanmar}]{2,}/gu;

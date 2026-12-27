@@ -175,6 +175,47 @@ skill is never silently invisible.
 English query. That is the contract, not an accident: one language on both sides is what makes the
 match work without a bilingual dictionary.
 
+## The skill-search gate: measure before and after every change
+
+A change to the search (word weight, ranking), to the training (steps, passes) or to the SKILL.md
+description standard can make the right skill come later, and every unit test can still pass. So the
+quality is measured, not assumed:
+
+```bash
+node global/opencode/plugins/skill-gateway/measure/measure.mts            # the gate
+node global/opencode/plugins/skill-gateway/measure/measure.mts --misses   # and which questions missed
+```
+
+| Piece | Job |
+|---|---|
+| `measure/measure.mts` | indexes **only core-brain's own skills** (`global/skills`) into a throwaway hub, trains them from zero on their `search-questions.txt` with the recipe in `skill-vectors.mts`, asks the questions and compares with the baseline |
+| `measure/questions.tsv` | the test questions, which the training never sees: `expected-skill <TAB> kind <TAB> question`; kind `near` uses the description's own words, `para` says the same thing in other words |
+| `measure/baseline.json` | the figures to keep: first place and top three, overall and per kind |
+
+The same skills and questions give the same figures on every machine, so the rule is simple: **no
+figure may fall below `baseline.json`** — the gate fails and names the figure that fell. When a change
+makes the search better, `--save` raises the baseline to the new figures, and from then on that is the
+floor; the baseline only goes up. `check.sh` runs the gate. Without the meaning model installed the gate
+says SKIP and passes.
+
+It never touches the installed `skills.db`. The USER's own skills are not in it: a developer who wants to
+measure a private collection keeps those questions and numbers in a private repository.
+
+When a skill is added to `global/skills`, add questions for it to `questions.tsv` (never the lines of its
+`search-questions.txt`) and run `--save`: the figures change because the test changed, not the search.
+
+## A new install starts trained: the seed
+
+`seed/skills.db` holds core-brain's own skills already embedded and trained from zero on their
+`search-questions.txt`. When the hub has no `skills.db` yet — a new install — the first search copies the
+seed in, so core-brain's skills are found well from the first question and only the USER's own skills
+are embedded and trained on that machine. A hub that already has a `skills.db` is never replaced: what its
+USER trained is kept.
+
+`npm run build` rebuilds the seed (`seed/build-seed.mts`, the same from-zero training the gate uses); without
+the meaning model the old seed is kept. A seed made with another model or another training recipe is not
+reused as it is: the skills are embedded or trained again, as for any change.
+
 ## Who sees which skill
 
 A skill passes two gates before the search shows it or `skills_load` answers for it:

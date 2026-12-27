@@ -1,6 +1,6 @@
 ---
 name: skill-onboarding
-description: "Use when a message carries a [skill-onboarding] notice from Core Brain, or when you are the background worker that installs skills. Gives the fixed templates to show the USER (ask, ask new, started, progress, stalled, done, home skill, later), the shell command that answers the notice, how the main session launches and watches the worker, and how the worker installs each skill: check the SKILL.md standard and write its search-questions.txt so the search trains itself."
+description: "Gives the fixed templates to show the USER (ask, ask new, started, progress, stalled, done, home skill, later), the shell command that answers the notice, how the main session launches and watches the worker, and how the worker installs each skill: check the SKILL.md standard and write its search-questions.txt so the search trains itself. Use when a message carries a [skill-onboarding] notice from Core Brain, or when you are the background worker that installs skills."
 ---
 
 # Installing skills into Core Brain
@@ -8,7 +8,8 @@ description: "Use when a message carries a [skill-onboarding] notice from Core B
 Core Brain adds a `[skill-onboarding]` notice to a **main session's** message (never a subagent's) when
 skills still need to be installed or a skill sits only in a client's home folder. The notice names one or
 more **templates** and their **values**. The USER is asked **once**; after a yes, a background worker
-installs every skill, 5 at a time with a pause between batches, and the USER only sees the progress.
+installs every skill, 5 at a time, and the USER only sees the progress — in
+the session that said «start», and only there.
 
 Everything is answered with **the shell command the notice gives** on its `command:` line (below called
 `<command>`), for example `<command> start`. It is a shell command, not an MCP tool, so it works in any
@@ -17,7 +18,7 @@ message brings it again.
 
 ## The rules for every template
 
-1. **Show the template as written below**: same order, same lines, same logo. Translate the words into
+1. **Show the HEADER first, then the template as written below**: same order, same lines. Translate the words into
    the USER's language; never change the numbers, the skill ids or the structure. Fill `{name}` with the
    notice's value of that name.
 2. **A question goes last, in a paragraph of its own**, so the USER sees exactly what is asked.
@@ -26,7 +27,9 @@ message brings it again.
 
 ## Templates
 
-### ASK
+### HEADER
+
+Every template below is shown **after this header**, with `{version}` from the notice:
 
 ```text
                        ..-@@#--.   ..
@@ -55,11 +58,15 @@ message brings it again.
 | |  | | | | |_) |  _|   |  _ \| |_) |  / _ \  | ||  \| |
 | |__| |_| |  _ <| |___  | |_) |  _ <  / ___ \ | || |\  |
  \____\___/|_| \_\_____| |____/|_| \_\/_/   \_\___|_| \_|
+
+  Core Brain v{version}
 ```
 
+### ASK
+
 > **Core Brain is installed.** {pending} skills still need to be installed so the skill search finds them
-> well. The installation runs by itself in the background, in small batches with a pause between them so
-> the machine can rest; you only see the progress.
+> well. The installation runs by itself in the background, in small batches, and its training rests now
+> and then so the machine stays usable; you only see the progress.
 >
 > May I install the skills?
 
@@ -73,6 +80,13 @@ message brings it again.
 ### STARTED
 
 > **Installing the skills in the background.** You can go on working; I will show the progress every 10%.
+
+### ELSEWHERE
+
+> **The skills' installation already started in another session.** Nothing to do here: that session shows
+> the progress.
+
+No question and no numbers: only the session that said «start» sees the progress and the end.
 
 ### PROGRESS
 
@@ -110,9 +124,9 @@ When that first source **is** the home folder itself, there is nothing to move: 
 
 ## The main session
 
-After `answer: "start"`:
+After `<command> start`:
 
-1. **Launch one background subagent** with the brief the tool gives you. Do not install the skills in the
+1. **Launch one background subagent** with the brief `start` printed. Do not install the skills in the
    conversation: the conversation stays free for the USER.
 2. **Show STARTED.**
 3. **Watch it**: every few minutes run `<command> status`. When the reply says
@@ -121,11 +135,10 @@ After `answer: "start"`:
 
 ## The worker
 
-You are the background subagent. Repeat until the tool says **done**:
+You are the background subagent. Repeat until the command says **done**:
 
 1. Run `<command> next` in the shell (the brief gives it with its full path).
-2. If it says **wait N seconds**, wait that long (for example `sleep N` in the shell) and go back to 1.
-3. Otherwise it lists up to 5 skills with their folders: install each one as below, then go back to 1.
+2. It lists up to 5 skills with their folders: install each one as below, then go back to 1.
 
 If a folder cannot be written, run `<command> skip <id> --reason "no permission"` and go on: the main
 session shows them to the USER at the end.
@@ -137,12 +150,14 @@ In the skill's folder:
 1. **Check the SKILL.md standard** and fix what is off:
    - the folder name is the id, in lowercase with hyphens, and the file is named exactly `SKILL.md`;
    - `name` in the header equals the folder name;
-   - the `description` is in English, at most 600 characters, and says what the skill does and when to
-     use it;
+   - the `description` is in English, at most 600 characters, and says what the skill does and ends
+     with a sentence that starts with `Use when` (when to use it, in the words an agent or the USER would
+     search for) — add that sentence when it is missing: measured on 2026-12-26, it made the search find
+     the skill first much more often for questions in other words;
    - the header is valid YAML: a description that contains `: ` goes in double quotes.
 2. **Write `search-questions.txt`**: 5 questions, one per line, the way an agent or the USER would ask for
    this task **without the skill's name**. Three close to the description's words, two in other words; one
    of them may be in another language (the search understands many). Read the skill first; do not copy
    its description.
-3. **Training runs by itself**: within about 30 seconds Core Brain sees the new file and trains the search
-   on it, on the CPU. Editing the file later trains it again.
+3. **Training runs by itself**: within about 30 seconds the Core Brain service sees the new file and trains
+   the search on it, on the CPU, without waiting for a search. Editing the file later trains it again.

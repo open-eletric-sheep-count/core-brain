@@ -1,6 +1,6 @@
 ---
 name: a-new-brain-storm
-description: "Use when the USER selects menu option 4. Multi-agent brainstorm: ORACLE locks a BRIEF, decomposes into slices; 4 persona subagents deliver serially per slice; each grades only the other 3 on 4 criteria (1-5); highest SUM wins; R3 HARD STOP after 2 rejects; ORACLE validates final result against BRIEF."
+description: "Multi-agent brainstorm: ORACLE locks a BRIEF, decomposes into slices; 4 persona subagents deliver serially per slice; each grades only the other 3 on 4 criteria (1-5); highest SUM wins; R3 HARD STOP after 2 rejects; ORACLE validates final result against BRIEF. Use when the USER selects menu option 4 or asks for a multi-persona brainstorm to design new screens or features."
 ---
 
 # A New Brain Storm

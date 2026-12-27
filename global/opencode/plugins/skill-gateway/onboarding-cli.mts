@@ -14,7 +14,8 @@ if (!answer || answer === "help" || answer === "--help") {
   process.exit(answer ? 0 : 2);
 }
 try {
-  console.log(answerOnboarding({ answer, skills, reason }));
+  const session = process.env.CLAUDE_CODE_SESSION_ID || process.env.OPENCODE_SESSION_ID || "";
+  console.log(answerOnboarding({ answer, session, skills, reason }));
 } catch (error) {
   console.error(`${(error as Error).message}\n${USAGE}`);
   process.exit(2);

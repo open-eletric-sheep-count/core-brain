@@ -736,6 +736,12 @@ function opRemove(
     keep.push(item);
   }
   for (const leftover of ids) issues.push(`id ${leftover}: not in the list`);
+  if (keep.length === base.items.length) {
+    return withIssues(
+      "TODO: nothing was removed — pass the ids as items: [{ id }]. Nothing was changed.",
+      issues,
+    );
+  }
   if (keep.length === 0) {
     clearList(sessionID);
     return withIssues("TODO list is now empty — removed.", issues);

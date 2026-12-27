@@ -1,0 +1,5 @@
+a message carries a skill-onboarding notice from Core Brain
+install the pending skills in the background so the search finds them
+write search questions for a skill so the search trains itself
+show the user the progress of the skills installation
+instalar as skills no Core Brain

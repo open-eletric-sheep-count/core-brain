@@ -239,6 +239,8 @@ function showLogo(stream = process.stdout) {
   const colour = stream.isTTY && !process.env.NO_COLOR && process.env.TERM !== "dumb";
   const file = path.join(REPO, "docs", "images", colour ? "logo-color.txt" : "logo.txt");
   if (existsSync(file)) stream.write(`${readFileSync(file, "utf8")}\n`);
+  const { version } = JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8"));
+  stream.write(`  Core Brain v${version}\n\n`);
 }
 
 export async function main(argv = process.argv.slice(2)) {

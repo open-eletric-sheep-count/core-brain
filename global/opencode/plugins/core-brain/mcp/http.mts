@@ -11,6 +11,7 @@
 // listens on the loopback only and refuses requests a web page could send (DNS rebinding, cross-origin).
 // Zero dependencies. The port is CORE_BRAIN_MCP_PORT (default 7130).
 
+import "./low-priority.mts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { onClaudeHook } from "../../skill-usage/rules.mts";
 import { callSkillTool, INSTRUCTIONS, SKILL_TOOLS } from "../../skill-gateway/tools.mts";
@@ -21,11 +22,17 @@ import { callChangelogTool, changelogTools, onClaudeChangelogHook } from "./clau
 import { callCrontabTool, crontabTools } from "./crontab-tools.mts";
 import { warmPassiveSearch, withSkillSuggestion } from "../../skill-gateway/passive.mts";
 import { onboardingNotice } from "../../skill-gateway/skill-onboarding.mts";
+import { startUpdateCheck, updateNotice } from "../update-check.mts";
+import { trainNewQuestions } from "../../skill-gateway/skill-vectors.mts";
 
-/** Adds the skill-onboarding notice to a main session's message; a Claude subagent's input has an agent_id. */
+/** How often the service looks for new search-questions.txt files to train on. */
+const TRAIN_EVERY_MS = 30_000;
+
+/** Adds the skill-onboarding and update notices to a main session's message; a Claude subagent's input has an agent_id. */
 function withOnboarding(input: any, answer: any): any {
   if (input?.hook_event_name !== "UserPromptSubmit") return answer;
-  const notice = onboardingNotice({ session: String(input?.session_id ?? ""), main: !input?.agent_id });
+  const who = { session: String(input?.session_id ?? ""), main: !input?.agent_id };
+  const notice = [onboardingNotice(who), updateNotice(who)].filter(Boolean).join("\n\n");
   if (!notice) return answer;
   const current = answer?.hookSpecificOutput?.additionalContext;
   const additionalContext = typeof current === "string" && current ? `${current}\n\n${notice}` : notice;
@@ -155,4 +162,19 @@ server.listen(PORT, "127.0.0.1", () => {
     .then(({ startClock }) => startClock("service"))
     .catch((error) => console.error(`[core-brain mcp] no clock: ${error?.message ?? error}`));
   warmPassiveSearch();
+  trainOnTimer();
+  startUpdateCheck();
 });
+
+/** Trains new search-questions.txt files as they appear, not only when a search happens to come. */
+function trainOnTimer(): void {
+  let running = false;
+  const tick = () => {
+    if (running) return;
+    running = true;
+    trainNewQuestions()
+      .catch((error) => console.error(`[core-brain mcp] skill training skipped: ${error?.message ?? error}`))
+      .finally(() => { running = false; });
+  };
+  setInterval(tick, TRAIN_EVERY_MS).unref();
+}

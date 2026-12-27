@@ -1,0 +1,5 @@
+store a correction the user just gave me so I remember it next time
+recall what was decided before acting on this task
+give feedback on a memory that misled me and forget stale ones
+persistent memory between agent sessions
+lembrar das preferências do usuário entre sessões

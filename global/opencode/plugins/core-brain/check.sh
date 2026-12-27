@@ -253,7 +253,7 @@ if [ "$status" -ne 0 ]; then
 fi
 
 # --- 10a8. Skills train on their own questions; onboarding notices (USER, 2026-12-25) --
-for name in auto-train onboarding; do
+for name in auto-train onboarding measure seed update-notice; do
   log="$CORE_BRAIN_HOME/skill-$name.log"
   if ! run_script "$DIR/../skill-gateway/test/$name.selftest.mts" "$log"; then
     status=1
@@ -262,7 +262,19 @@ for name in auto-train onboarding; do
 done
 
 if [ "$status" -ne 0 ]; then
-  echo "core-brain check.sh: skill-auto-train or skill-onboarding FAILED (see the log above)" >&2
+  echo "core-brain check.sh: skill-auto-train, skill-onboarding, measure or seed FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 10a9. Skill-search gate: core-brain's own skills, no figure below baseline.json (USER, 2026-12-26)
+SKILL_GATE_LOG="$CORE_BRAIN_HOME/skill-search-gate.log"
+if ! run_script "$DIR/../skill-gateway/measure/measure.mts" "$SKILL_GATE_LOG"; then
+  status=1
+fi
+cat "$SKILL_GATE_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: skill-search gate FAILED (see the log above)" >&2
   exit "$status"
 fi
 
@@ -380,6 +392,30 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
+# --- 14b. Suite K: stop words — a Portuguese or Spanish function word is not a subject (2026-12-26) ---
+STOPWORDS_LOG="$CORE_BRAIN_HOME/stopwords.log"
+if ! run_script "$DIR/test/stopwords.selftest.mts" "$STOPWORDS_LOG"; then
+  status=1
+fi
+cat "$STOPWORDS_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: stopwords FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
+# --- 14c. Suite L: a newer Core Brain on npm is offered once per main session (2026-12-26) ---
+UPDATE_LOG="$CORE_BRAIN_HOME/update-check.log"
+if ! run_script "$DIR/test/update-check.selftest.mts" "$UPDATE_LOG"; then
+  status=1
+fi
+cat "$UPDATE_LOG"
+
+if [ "$status" -ne 0 ]; then
+  echo "core-brain check.sh: update-check FAILED (see the log above)" >&2
+  exit "$status"
+fi
+
 # --- 14. The service's own suites (mcp/check.sh): routes, Claude and Codex hooks, engine scenarios ---
 # Run with the environment it expects, not the JSON one exported above for the suites here.
 MCP_LOG="$CORE_BRAIN_HOME/mcp-check.log"
@@ -390,4 +426,4 @@ if ! env -u CORE_BRAIN_STORE -u CORE_BRAIN_HOME bash "$DIR/mcp/check.sh" > "$MCP
 fi
 tail -n 3 "$MCP_LOG"
 
-echo "core-brain check.sh: matrix 14/14 + probes + hooks + timeline + dedupe + store-twin + recency + unused + memory-off + skill-index + skill-vectors + skill-learn + skill-auto-train + skill-onboarding + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions + help + mcp (CORE_BRAIN_HOME cleaned up)"
+echo "core-brain check.sh: matrix 14/14 + probes + hooks + timeline + dedupe + store-twin + recency + unused + memory-off + skill-index + skill-vectors + skill-learn + skill-auto-train + skill-onboarding + dedupe-semantic + dedupe-namespaces + history + score-decay + profile + dream + insertions + help + stopwords + update-check + mcp (CORE_BRAIN_HOME cleaned up)"

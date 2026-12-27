@@ -1,8 +1,9 @@
 # OESC — Open Electric Sheep Count
 
-> **Version 1.2.0.** The number lives in one line: `global/opencode/plugins/core-brain/VERSION`,
-> which the installer copies to `~/.config/opencode/plugins/core-brain/VERSION` — so an agent reads
-> the running version with `cat ~/.config/opencode/plugins/core-brain/VERSION`.
+> **The version lives in `package.json`.** `npm run build` raises its patch (1.3.0 → 1.3.1); the minor and the major change by hand and writes
+> the same number to `global/opencode/plugins/core-brain/VERSION`, which the installer copies to
+> `~/.config/opencode/plugins/core-brain/VERSION` — so an agent reads the running version with
+> `cat ~/.config/opencode/plugins/core-brain/VERSION`. Never edit either number by hand.
 > **An install older than 1.2 must migrate before it is used: see [UPDATE.md](UPDATE.md).**
 
 > **Name.** OESC = **O**pen **E**lectric **S**heep **C**ount. "Open" = open source;
@@ -44,6 +45,10 @@ npx @oesc/core-brain uninstall   # remove what it added; your memories stay
 
 No questions: `npx @oesc/core-brain install --yes --clients opencode,claude --main opencode`.
 `--dry-run` shows what would change. The older ways below still work.
+
+**New versions.** The service looks at npm once an hour. When a newer version is out, your agent tells you
+once per session and asks whether to install it; it runs the update only if you say yes.
+`CORE_BRAIN_OFFLINE=1` turns the look off.
 
 **Or install by giving your coding agent the prompt below.**
 
@@ -172,12 +177,13 @@ other words or another language still finds the skill. The skills' vectors are k
 model, the search answers by words alone.
 
 A skill folder may also hold **`search-questions.txt`**: five questions, one per line, the way someone
-asks for that task without the skill's name. Core Brain trains the search on them by itself, on the CPU,
-when the file first appears or changes, so a new skill is found as well as the old ones. Skills without
+asks for that task without the skill's name. Core Brain's service trains the search on them by itself,
+on the CPU, within 30 seconds of the file appearing or changing, so a new skill is found as well as the old ones. Skills without
 it are installed after **one question**, asked through the main session (never a subagent): on «yes» a
 background subagent takes five skills at a time through the shell command the notice carries
-(`onboarding-cli.mts`), with a pause between batches
-(`skillsOnboardingPauseSeconds`, default 60), and the main session shows the progress every 10%, following the
+(`onboarding-cli.mts`), while the service's training rests by itself
+(`trainingRestPercent`, default 10% of the time on one processor, divided by the machine's processors) at
+below-normal priority, and the main session shows the progress every 10%, following the
 fixed templates of the `skill-onboarding` skill. A skill found only in a client's home folder (`~/.claude/skills`,
 `~/.agents/skills`, `~/.codex/skills`) is reported once.
 
@@ -197,11 +203,12 @@ application, with no restart: the change lands within `intervalSeconds`.
 ```markdown
 ---
 name: <id, equal to the folder name>
-description: <what the skill does and when to use it>
+description: <what the skill does>. Use when <the task, in the words someone would search for>.
 ---
 ```
 
-The description is the only text the search reads: write it in English, keep it under about 600
+The description is the only text the search reads: end it with a `Use when …` sentence (measured: it
+doubled how often a question in other words finds the skill first), write it in English, keep it under about 600
 characters, and put it between double quotes when it contains `: `. A folder without `SKILL.md` is
 skipped — `build` prints it — and the skill can never be found.
 
