@@ -12,6 +12,7 @@
 // restarts); after CORE_BRAIN_SERVICE_ATTEMPTS failures in a row (default 5) the error says it is down for
 // good and the USER must be told. One success resets the count.
 
+import { authorizationHeader } from "./service-token.mts";
 import type { AgentPolicy, CoreMemoryRequest, CoreMemoryResult, Engine } from "./types.ts";
 
 interface Settings {
@@ -56,9 +57,9 @@ export function serviceUrl(): string {
 }
 
 async function readSettings(base: string): Promise<Settings> {
-  const response = await fetch(`${base}/memory/settings`, { signal: AbortSignal.timeout(5_000) });
+  const response = await fetch(`${base}/memory/settings`, { headers: authorizationHeader(), signal: AbortSignal.timeout(5_000) });
   const body = await response.json().catch(() => null);
-  if (!response.ok || !body) throw new Error(body?.error ?? `HTTP ${response.status} (a core-brain service without memory?)`);
+  if (!response.ok || !body) throw new Error(body?.error?.message ?? body?.error ?? `HTTP ${response.status} (a core-brain service without memory?)`);
   return body as Settings;
 }
 
@@ -91,12 +92,13 @@ export async function createRemoteEngine(base: string = serviceUrl(), log: (line
         if (!settings && !(await refresh())) throw new Error(lastProblem);
         const response = await fetch(`${base}/memory/invoke`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...authorizationHeader() },
           body: JSON.stringify({ agent: agentName, request }),
           signal: AbortSignal.timeout(30_000),
         });
         body = await response.json();
         if (response.status === 503) throw new Error(body?.error ?? "HTTP 503");
+        if (response.status === 403) throw new Error(body?.error?.message ?? "HTTP 403");
       } catch (error) {
         failures += 1;
         throw new Error(unavailableMessage(failures, (error as Error)?.message ?? String(error)));

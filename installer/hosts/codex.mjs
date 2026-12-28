@@ -32,7 +32,8 @@ export function mergeServer(toml, server) {
     if (!dropping) kept.push(line);
   }
   const head = kept.join("\n").trimEnd();
-  return `${head ? head + "\n\n" : ""}[mcp_servers.core-brain]\nurl = ${JSON.stringify(server.url)}\nenabled = true\n`;
+  return `${head ? head + "\n\n" : ""}[mcp_servers.core-brain]\nurl = ${JSON.stringify(server.url)}\n`
+    + `http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${server.token}`)} }\nenabled = true\n`;
 }
 
 export function removeServer(toml) {
@@ -82,7 +83,7 @@ export const codex = {
     plan.copyTree(path.join(source, "helpers"), path.join(paths.codex, "helpers"));
     if (existsSync(path.join(source, "tools"))) plan.copyTree(path.join(source, "tools"), path.join(paths.codex, "tools"));
     // Memory and skills come from the core-brain-mcp service: Codex keeps no copy of the engine.
-    plan.write(configFile, mergeServer(toml, { url: `http://127.0.0.1:${context.port}/mcp/codex` }));
+    plan.writeSecret(configFile, mergeServer(toml, { url: `http://127.0.0.1:${context.port}/mcp/codex`, token: context.token }));
     const memoryHook = path.join(paths.codex, "hooks", "core-brain", "core-brain-hook.mjs");
     plan.write(memoryHook, readFileSync(path.join(source, "hooks", "core-brain-hook.mjs")));
 
@@ -95,7 +96,7 @@ export const codex = {
 
     const hooksFile = path.join(paths.codex, "hooks.json");
     const hooks = readJsonObject(hooksFile);
-    const memoryCommand = commandLine([node, memoryHook, String(context.port)]);
+    const memoryCommand = commandLine([node, memoryHook, String(context.port), context.tokenFile]);
     for (const event of ["SessionStart", "UserPromptSubmit"]) {
       mergeHook(hooks, event, MEMORY_STATUS, { type: "command", command: memoryCommand });
     }

@@ -5,6 +5,35 @@ Newest on top.
 
 ## [Unreleased]
 
+- **A refused call now says to restart the session first (2026-12-28).** A client reads the key when its
+  session starts, so a session opened before the key was installed or changed is refused until it
+  restarts. The refusal used to offer only a new key, which forces every session to restart. It now tells
+  the agent to ask the USER to restart: OpenCode itself, or the Claude Code session (`claude --resume`
+  keeps the conversation) and every other one opened before the change. A new key is only for a leaked or
+  missing key.
+- **On Linux, systemd holds the service's port (2026-12-27).** The service bound 127.0.0.1:7130 itself, so
+  the port was free while it restarted, and another user who took it first received the hooks' payloads —
+  and, since the service key, the key too (security audit, finding 2). The installers now write
+  `core-brain-mcp.socket` next to the service: systemd takes the port at boot (or login) and hands it over
+  (`LISTEN_FDS`), so it never goes free on a restart. `http.mts` serves the handed-over socket and still
+  binds the port itself without systemd. `global/claude/install-global.sh` installs the service through
+  `installer/service.mjs`. macOS and Windows keep binding the port themselves (Node cannot take a launchd
+  socket).
+
+- **The service asks every caller for a key (2026-12-27).** The loopback port is open to every user of the
+  computer, and the service checked only Host and Origin: another account could schedule a `claude -p` run
+  as the USER, or read and delete private memories (security audit, 2026-12-27). Now each request must carry
+  `Authorization: Bearer <key>`; without it the service answers 403 with how to make a new key. The key is
+  in `<memory home>/service-token` (mode 0600) and is read on every request, so a new key works without a
+  restart. The installer makes it, and on a terminal asks whether to make a new one when one exists
+  (`--new-token` without asking; `--yes` and scripts keep it). New command `reset-token`. The clients
+  carry it: Claude Code hooks (headers in `settings.json`, now written 0600), Claude Code MCP through
+  `hooks/core-brain-headers.mjs` (`headersHelper`: `~/.claude.json` holds no key), Codex (`http_headers` in
+  `config.toml`, 0600, and the hook reads the file), OpenCode's memory plugin (`remote-engine.ts`). `doctor`
+  checks the key. `global/claude/install-global.sh` now uses the npm installer's code
+  (`installer/claude-layer.mjs`). New skill `core-brain-service-key` explains the renewal to the agent.
+  Callers outside this repository must send the key too (Jarvis's memory review was updated).
+
 - **A newer Core Brain is offered to the USER (2026-12-26).** The service looks at npm every hour
   (`update-check.mts`; never with `CORE_BRAIN_OFFLINE=1`; without internet it logs and tries the next hour)
   and keeps what it found in `<data root>/update-check.json`. Each main session, never a subagent, is told

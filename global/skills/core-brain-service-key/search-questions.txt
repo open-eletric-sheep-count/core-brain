@@ -1,0 +1,5 @@
+the core-brain service refused my call with 403
+core-brain MCP server failed to connect
+change or reset the Core Brain key
+I lost the Core Brain password
+trocar a senha do Core Brain

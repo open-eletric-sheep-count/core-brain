@@ -50,6 +50,12 @@ No questions: `npx @oesc/core-brain install --yes --clients opencode,claude --ma
 once per session and asks whether to install it; it runs the update only if you say yes.
 `CORE_BRAIN_OFFLINE=1` turns the look off.
 
+**The service key.** Other accounts on the same computer can reach the service's port, so the service
+answers only callers that show a key. The installer makes the key in `~/.config/core-brain/service-token`
+(only you can read it) and gives it to your agents; you never type it. If it is lost, or you think someone
+read it, reinstall (the installer asks whether to make a new one) or run
+`npx @oesc/core-brain reset-token`, then restart your agent sessions. Memories and schedules are kept.
+
 **Or install by giving your coding agent the prompt below.**
 
 ```plantext

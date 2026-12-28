@@ -9,7 +9,10 @@
 //
 // Streamable HTTP without sessions: every POST is answered with plain JSON, and nothing is pushed. It
 // listens on the loopback only and refuses requests a web page could send (DNS rebinding, cross-origin).
-// Zero dependencies. The port is CORE_BRAIN_MCP_PORT (default 7130).
+// The loopback is shared by every user of the machine, so each request must also carry the owner's key
+// (service-token.mts).
+// Zero dependencies. The port is CORE_BRAIN_MCP_PORT (default 7130). Under systemd the port is held by
+// core-brain-mcp.socket and handed over here, so it is never free for another user while the service restarts.
 
 import "./low-priority.mts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -24,6 +27,7 @@ import { warmPassiveSearch, withSkillSuggestion } from "../../skill-gateway/pass
 import { onboardingNotice } from "../../skill-gateway/skill-onboarding.mts";
 import { startUpdateCheck, updateNotice } from "../update-check.mts";
 import { trainNewQuestions } from "../../skill-gateway/skill-vectors.mts";
+import { carriesToken, RESET_HINT } from "../service-token.mts";
 
 /** How often the service looks for new search-questions.txt files to train on. */
 const TRAIN_EVERY_MS = 30_000;
@@ -102,6 +106,9 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   if (!LOOPBACK.test(request.headers.host ?? "") || (origin && !LOOPBACK.test(origin.replace(/^https?:\/\//, "")))) {
     return reply(response, 403);
   }
+  if (!carriesToken(request.headers.authorization)) {
+    return reply(response, 403, { jsonrpc: "2.0", id: null, error: { code: -32001, message: RESET_HINT } });
+  }
   if (request.url?.startsWith("/memory/")) return memoryRoute(request, response);
   // /hook/claude takes what Claude Code sends after each tool (a hook of type "http") and answers it.
   const hooks = ["/hook/claude", "/hook/claude/memory", "/hook/claude/changelog", "/hook/codex/memory"];
@@ -154,8 +161,11 @@ server.on("error", (error) => {
   console.error(`[core-brain mcp] cannot listen on 127.0.0.1:${PORT}: ${error.message}`);
   process.exit(1);
 });
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[core-brain mcp] http://127.0.0.1:${PORT}/mcp`);
+/** systemd's socket activation: the first inherited descriptor is 3, and LISTEN_PID names its receiver. */
+const handedOver = process.env.LISTEN_FDS === "1" && process.env.LISTEN_PID === String(process.pid);
+const address = handedOver ? { fd: 3 } : { port: PORT, host: "127.0.0.1" };
+server.listen(address, () => {
+  console.log(`[core-brain mcp] http://127.0.0.1:${PORT}/mcp${handedOver ? " (socket held by systemd)" : ""}`);
   // The clock of the schedules lives here, because this is what is always on. After `listen`: a second
   // copy of the server, which cannot take the port, must not start a second clock.
   import("../../crontab/index.ts")

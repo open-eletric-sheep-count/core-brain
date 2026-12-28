@@ -11,6 +11,7 @@ import { opencode } from "./hosts/opencode.mjs";
 import { mergedPolicy } from "./policy.mjs";
 import { installRuntime } from "./runtime.mjs";
 import { installService, removeService } from "./service.mjs";
+import { ensureToken, tokenFile, wantsNewToken } from "./service-token.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOSTS = { opencode, codex, claude };
@@ -23,6 +24,7 @@ Usage: npx @oesc/core-brain <command> [options]
 Commands:
   install     ask which clients to install for, and which one is the main one, then install
   update      install again with the answers of the last install
+  reset-token make a new service key and give it to every client (when the old one is lost or leaked)
   doctor      check that what was installed is there and running
   uninstall   remove what the installer added; your memories stay
 
@@ -31,6 +33,7 @@ Options:
   --main CLIENT      the main client, where the dreams run (default: the first chosen)
   --yes              no questions: take the options and the defaults
   --dry-run          show what would change; write nothing
+  --new-token        make a new service key (install asks on a terminal when one exists)
   --memory-home DIR  where the memories live (default ~/.config/core-brain)
   --agent NAME       OpenCode identity with automatic memory; repeatable (default ORACLE)
   --port N           port of the core-brain service (default ${DEFAULT_PORT})
@@ -48,6 +51,7 @@ function options(argv) {
       main: { type: "string" },
       yes: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
+      "new-token": { type: "boolean", default: false },
       "memory-home": { type: "string" },
       agent: { type: "string", multiple: true, default: [] },
       port: { type: "string" },
@@ -131,7 +135,10 @@ async function install(opts, home, useEnvironment, previous) {
   const dryRun = opts["dry-run"];
   const useClaudeCli = useEnvironment && onPath("claude");
   const plan = new Plan();
-  const context = { plan, repo: REPO, paths, node: process.execPath, port, useClaudeCli };
+  const keyFile = tokenFile(paths.memoryHome);
+  const renew = await wantsNewToken(keyFile, { renew: opts["new-token"], yes: opts.yes });
+  const { token, status: tokenStatus } = ensureToken(keyFile, { renew, dryRun });
+  const context = { plan, repo: REPO, paths, node: process.execPath, port, useClaudeCli, token, tokenFile: keyFile };
 
   for (const client of clients) HOSTS[client].plan(context);
   plan.copyTree(path.join(REPO, "global", "skills"), paths.skills);
@@ -147,7 +154,7 @@ async function install(opts, home, useEnvironment, previous) {
   if (clients.includes("claude") && !useClaudeCli) claude.register(context);
 
   const pending = plan.pending();
-  const report = [`clients: ${clients.join(", ")} · main: ${main}`, `files to write: ${pending.size}`];
+  const report = [`clients: ${clients.join(", ")} · main: ${main}`, `service key: ${tokenStatus} (${keyFile})`, `files to write: ${pending.size}`];
   if (dryRun) {
     for (const file of pending.keys()) report.push(`  ${file}`);
   } else {
@@ -187,14 +194,15 @@ async function doctor(home, useEnvironment, opts) {
     check("embedding runtime", existsSync(path.join(p.runtime, "node_modules")), p.runtime);
     if (manifest.clients.includes("claude") || manifest.clients.includes("codex")) {
       const url = `http://127.0.0.1:${manifest.port}/mcp`;
-      let up = false;
+      let status = 0;
       try {
-        await fetch(url, { signal: AbortSignal.timeout(3000) });
-        up = true;
+        const token = existsSync(tokenFile(p.memoryHome)) ? readFileSync(tokenFile(p.memoryHome), "utf8").trim() : "";
+        status = (await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3000) })).status;
       } catch {
-        up = false;
+        status = 0;
       }
-      check("core-brain-mcp service", up, url);
+      check("core-brain-mcp service", status !== 0, url);
+      if (status !== 0) check("service key accepted", status !== 403, status === 403 ? "run: npx @oesc/core-brain reset-token" : "");
     }
   }
   for (const { name, ok, detail } of checks) console.log(`${ok ? "ok  " : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
@@ -250,10 +258,10 @@ export async function main(argv = process.argv.slice(2)) {
   const useEnvironment = !opts.home;
   if (opts.help || opts.command === "help") return console.log(USAGE);
   if (opts.command === "install") return install(opts, home, useEnvironment, null);
-  if (opts.command === "update") {
+  if (opts.command === "update" || opts.command === "reset-token") {
     const manifest = readManifest(resolvePaths(home, opts["memory-home"], useEnvironment));
     if (!manifest) throw new Error("Nothing installed yet: run install");
-    return install({ ...opts, yes: true }, home, useEnvironment, manifest);
+    return install({ ...opts, yes: true, "new-token": opts["new-token"] || opts.command === "reset-token" }, home, useEnvironment, manifest);
   }
   if (opts.command === "doctor") return doctor(home, useEnvironment, opts);
   if (opts.command === "uninstall") return uninstall(home, useEnvironment, opts);

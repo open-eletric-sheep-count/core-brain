@@ -15,7 +15,7 @@ function run(command, args) {
 // PATH is the installing shell's: the service starts the CLIs (claude -p, opencode) for the schedules, and
 // neither systemd nor launchd reads the shell profile where node and those CLIs usually enter it.
 function systemdUnit({ node, server, port }) {
-  return `[Unit]\nDescription=core-brain MCP server (memory and skills for every agent CLI)\n\n[Service]\n`
+  return `[Unit]\nDescription=core-brain MCP server (memory and skills for every agent CLI)\nRequires=${NAME}.socket\nAfter=${NAME}.socket\n\n[Service]\n`
     + `Environment="PATH=${process.env.PATH ?? ""}"\nEnvironment=CORE_BRAIN_MCP_PORT=${port}\nExecStart="${node}" "${server}"\nRestart=always\nRestartSec=5\n\n`
     + `[Install]\nWantedBy=default.target\n`;
 }
@@ -30,21 +30,34 @@ function launchdPlist({ node, server, port, logDir }) {
     + `  <key>StandardErrorPath</key><string>${path.join(logDir, `${NAME}.log`)}</string>\n</dict></plist>\n`;
 }
 
+// systemd holds the port from boot (or login) and hands it to the service, so it is never free for another
+// user while the service restarts (security audit, 2026-12-27: whoever binds the port first gets the hooks).
+function systemdSocket({ port }) {
+  return `[Unit]\nDescription=core-brain MCP port, held between service restarts\n\n[Socket]\nListenStream=127.0.0.1:${port}\n\n`
+    + `[Install]\nWantedBy=sockets.target\n`;
+}
+
 export function serviceFor(platform, home) {
   if (platform === "linux") {
     const unit = path.join(home, ".config", "systemd", "user", `${NAME}.service`);
+    const socketUnit = path.join(home, ".config", "systemd", "user", `${NAME}.socket`);
     return {
       kind: "systemd",
       file: unit,
       content: systemdUnit,
+      socket: { file: socketUnit, content: systemdSocket },
       start() {
         run("systemctl", ["--user", "daemon-reload"]);
-        run("systemctl", ["--user", "enable", "--quiet", `${NAME}.service`]);
+        // A service from before the socket holds the port itself: it lets go before the socket takes it.
+        try { run("systemctl", ["--user", "stop", `${NAME}.service`]); } catch { /* not running */ }
+        run("systemctl", ["--user", "enable", "--quiet", `${NAME}.socket`, `${NAME}.service`]);
+        run("systemctl", ["--user", "restart", `${NAME}.socket`]);
         run("systemctl", ["--user", "restart", `${NAME}.service`]);
       },
       remove() {
-        try { run("systemctl", ["--user", "disable", "--now", `${NAME}.service`]); } catch { /* not running */ }
+        try { run("systemctl", ["--user", "disable", "--now", `${NAME}.service`, `${NAME}.socket`]); } catch { /* not running */ }
         rmSync(unit, { force: true });
+        rmSync(socketUnit, { force: true });
       },
     };
   }
@@ -98,6 +111,7 @@ export function installService({ platform, home, node, pluginsDir, port, logDir,
   if (dryRun) return { status: `would install a ${service.kind} service running ${server}` };
   const settings = { node, server, port, logDir };
   if (service.file) atomicWrite(service.file, service.content(settings));
+  if (service.socket) atomicWrite(service.socket.file, service.socket.content(settings));
   service.start(settings);
   return { status: `${service.kind} service ${NAME} running at http://127.0.0.1:${port}/mcp`, file: service.file };
 }

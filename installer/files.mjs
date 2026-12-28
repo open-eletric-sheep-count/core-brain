@@ -20,6 +20,13 @@ export function readJsonObject(file) {
 export class Plan {
   constructor() {
     this.changes = new Map();
+    this.secrets = new Set();
+  }
+
+  /** A file that holds the service key: only its owner may read it, whatever mode it had. */
+  writeSecret(file, content) {
+    this.write(file, content);
+    this.secrets.add(path.resolve(file));
   }
 
   write(file, content) {
@@ -66,7 +73,7 @@ export class Plan {
     try {
       for (const [file, content] of pending) {
         const old = before.get(file);
-        const mode = old ? old.mode : /\.(json|toml)$/.test(file) ? 0o600 : 0o644;
+        const mode = this.secrets.has(file) ? 0o600 : old ? old.mode : /\.(json|toml)$/.test(file) ? 0o600 : 0o644;
         atomicWrite(file, content, mode);
         written.push(file);
       }

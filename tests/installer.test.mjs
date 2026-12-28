@@ -1,7 +1,7 @@
 // The npm installer, run the way a user runs it, on a throwaway home folder.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -16,6 +16,21 @@ function run(home, ...args) {
 
 function json(file) {
   return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function serviceToken(home) {
+  return readFileSync(path.join(home, ".config", "core-brain", "service-token"), "utf8").trim();
+}
+
+/** Every key the clients were given: the Claude Code hooks, the Codex MCP entry, and the Claude Code MCP helper's answer. */
+function keysGiven(home) {
+  const settings = json(path.join(home, ".claude", "settings.json"));
+  const hookKeys = Object.values(settings.hooks).flat().flatMap((group) => group.hooks)
+    .filter((hook) => hook.type === "http").map((hook) => hook.headers?.Authorization);
+  const toml = readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
+  const helper = json(path.join(home, ".claude.json")).mcpServers["core-brain"].headersHelper;
+  const helperAnswer = JSON.parse(execFileSync("sh", ["-c", helper], { encoding: "utf8" }));
+  return [...new Set([...hookKeys, toml.match(/http_headers = \{ "Authorization" = "([^"]+)" \}/)?.[1], helperAnswer.Authorization])];
 }
 
 function homeWithUserSettings() {
@@ -43,7 +58,8 @@ test("installing for the three clients keeps every setting of the user and recor
     assert.doesNotMatch(toml, /core-brain-skills/);
     assert.ok(!existsSync(path.join(home, ".codex", "adapters", "core-brain")));
     const codexHooks = json(path.join(home, ".codex", "hooks.json")).hooks;
-    assert.match(codexHooks.UserPromptSubmit.at(-1).hooks[0].command, /core-brain-hook\.mjs 7130$/);
+    const tokenPath = path.join(home, ".config", "core-brain", "service-token");
+    assert.match(codexHooks.UserPromptSubmit.at(-1).hooks[0].command, new RegExp(`core-brain-hook\\.mjs 7130 ${tokenPath}$`));
     assert.ok(existsSync(path.join(home, ".config", "core-brain", "skills", "telescope", "SKILL.md")));
     assert.ok(!existsSync(path.join(home, ".agents", "skills")));
     const settings = json(path.join(home, ".claude", "settings.json"));
@@ -53,6 +69,11 @@ test("installing for the three clients keeps every setting of the user and recor
     assert.equal(json(path.join(home, ".claude.json")).mcpServers["core-brain"].url, "http://127.0.0.1:7130/mcp");
     assert.ok(existsSync(path.join(home, ".claude", "agents", "ORACLE.md")));
     assert.equal(json(path.join(home, ".config", "core-brain", "config.json")).defaultClient, "claude");
+    assert.match(serviceToken(home), /^[0-9a-f]{64}$/);
+    assert.equal(statSync(path.join(home, ".config", "core-brain", "service-token")).mode & 0o777, 0o600);
+    assert.deepEqual(keysGiven(home), [`Bearer ${serviceToken(home)}`]);
+    assert.equal(statSync(path.join(home, ".claude", "settings.json")).mode & 0o777, 0o600);
+    assert.ok(!readFileSync(path.join(home, ".claude.json"), "utf8").includes(serviceToken(home)));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -67,6 +88,26 @@ test("an update with nothing new writes nothing, and keeps the answers of the in
 
     assert.match(output, /clients: opencode · main: opencode/);
     assert.match(output, /files to write: 0/);
+    assert.match(output, /service key: kept/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("reset-token makes a new key and gives it to every client; another install keeps it", () => {
+  const home = homeWithUserSettings();
+  try {
+    run(home, "install", "--yes", "--clients", "codex,claude");
+    const first = serviceToken(home);
+
+    const output = run(home, "reset-token");
+    const second = serviceToken(home);
+    run(home, "install", "--yes", "--clients", "codex,claude");
+
+    assert.match(output, /service key: renewed/);
+    assert.notEqual(second, first);
+    assert.equal(serviceToken(home), second);
+    assert.deepEqual(keysGiven(home), [`Bearer ${second}`]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -100,6 +141,9 @@ test("the service starts the core-brain server the way Linux and macOS start a u
 
   assert.equal(linux.file, path.join("/home/u", ".config", "systemd", "user", "core-brain-mcp.service"));
   assert.match(linux.content(settings), /ExecStart="\/usr\/bin\/node" "\/opt\/plugins\/core-brain\/mcp\/http\.mts"/);
+  assert.equal(linux.socket.file, path.join("/home/u", ".config", "systemd", "user", "core-brain-mcp.socket"));
+  assert.match(linux.socket.content(settings), /\[Socket\]\nListenStream=127\.0\.0\.1:7130\n/);
+  assert.match(linux.content(settings), /Requires=core-brain-mcp\.socket\nAfter=core-brain-mcp\.socket/);
   assert.equal(mac.file, path.join("/Users/u", "Library", "LaunchAgents", "org.oesc.core-brain-mcp.plist"));
   assert.match(mac.content(settings), /<key>KeepAlive<\/key><true\/>/);
   assert.equal(serviceFor("win32", "C:\\Users\\u").kind, "schtasks");

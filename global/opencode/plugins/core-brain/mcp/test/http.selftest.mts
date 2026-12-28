@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { onClaudeHook } from "../../../skill-usage/rules.mts";
+import { createRemoteEngine } from "../../remote-engine.ts";
 
 const PLUGINS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const home = mkdtempSync(join(tmpdir(), "core-brain-http-selftest."));
@@ -30,12 +31,16 @@ cpSync(join(PLUGINS, "core-brain", "mcp"), join(home, "plugins", "core-brain", "
 cpSync(join(PLUGINS, "core-brain", "engine"), join(home, "plugins", "core-brain", "engine"), { recursive: true });
 cpSync(join(PLUGINS, "core-brain", "labs.mts"), join(home, "plugins", "core-brain", "labs.mts"));
 cpSync(join(PLUGINS, "core-brain", "update-check.mts"), join(home, "plugins", "core-brain", "update-check.mts"));
+cpSync(join(PLUGINS, "core-brain", "service-token.mts"), join(home, "plugins", "core-brain", "service-token.mts"));
 writeFileSync(join(home, "plugins", "skill-gateway", "config.json"),
   JSON.stringify({ sources: ["~/skills"], skills: { "mail-secret": { agents: ["MAILER"] } } }));
 skill("pdf-tools", "Extract text from a pdf.");
 skill("mail-secret", "Sort the mail in a pdf.");
 
 mkdirSync(join(home, ".config", "core-brain"), { recursive: true });
+const tokenPath = join(home, ".config", "core-brain", "service-token");
+writeFileSync(tokenPath, "first-key\n", { mode: 0o600 });
+let key = "first-key";
 writeFileSync(join(home, ".config", "core-brain", "update-check.json"),
   JSON.stringify({ installed: "1.0.0", latest: "99.0.0", checkedAt: new Date().toISOString() }));
 
@@ -45,9 +50,9 @@ const child = spawn(process.execPath, [join(home, "plugins", "core-brain", "mcp"
 });
 
 /** Plain http, because fetch does not let a test choose the Host header. */
-const send = (body: string, headers: Record<string, string> = {}, method = "POST", path = "/mcp") =>
+const send = (body: string, headers: Record<string, string> = {}, method = "POST", path = "/mcp", port = PORT) =>
   new Promise<{ status: number; body: any }>((done, reject) => {
-    const call = httpRequest({ host: "127.0.0.1", port: PORT, path, method, headers }, (answer) => {
+    const call = httpRequest({ host: "127.0.0.1", port, path, method, headers: { authorization: `Bearer ${key}`, ...headers } }, (answer) => {
       let text = "";
       answer.on("data", (chunk) => { text += chunk; });
       answer.on("end", () => done({ status: answer.statusCode ?? 0, body: text ? JSON.parse(text) : null }));
@@ -117,6 +122,28 @@ try {
   check((await send("{}", { host: "evil.example" })).status === 403, "another Host is refused");
   check((await send("{}", { origin: "https://evil.example" })).status === 403, "another Origin is refused");
 
+  const keyless = await send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }), { authorization: "" });
+  check(keyless.status === 403 && /reset-token/.test(keyless.body?.error?.message ?? ""), "a call without the key is refused and told how to make a new one");
+  const refusal = String(keyless.body?.error?.message ?? "");
+  check(/ask the USER to restart/i.test(refusal) && /OpenCode/.test(refusal) && /Claude Code/.test(refusal) &&
+    refusal.search(/restart/i) < refusal.search(/reset-token/), "the refusal asks the USER to restart the session first, before any new key");
+  check((await send("{}", { authorization: "Bearer wrong-key" })).status === 403, "a call with a wrong key is refused");
+  check((await send("", { authorization: "" }, "GET", "/memory/settings")).status === 403, "the memory routes ask for the key too");
+  check((await send("{}", { authorization: "" }, "POST", "/hook/claude/memory")).status === 403, "the hooks ask for the key too");
+  writeFileSync(tokenPath, "second-key\n");
+  check((await send("{}", { authorization: "Bearer first-key" })).status === 403, "after a new key, the old one is refused");
+  key = "second-key";
+  check((await rpc("ping")).result !== undefined, "and the new one works without a restart");
+
+  const engineLog: string[] = [];
+  process.env.CORE_BRAIN_HOME = join(home, ".config", "core-brain");
+  await createRemoteEngine(`http://127.0.0.1:${PORT}`, (line) => engineLog.push(line));
+  check(!engineLog.some((line) => /reset-token/.test(line)), "OpenCode's memory client sends the key");
+  process.env.CORE_BRAIN_HOME = join(home, "no-key-here");
+  await createRemoteEngine(`http://127.0.0.1:${PORT}`, (line) => engineLog.push(line));
+  check(engineLog.some((line) => /reset-token/.test(line)), "and without it, its log says how to make a new one");
+  delete process.env.CORE_BRAIN_HOME;
+
   const hook = (body: object) => send(JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s1", ...body }), {}, "POST", "/hook/claude");
   const loadLog = join(home, ".config", "core-brain", "logs", "skill-load.jsonl");
   check(!existsSync(loadLog), "a load through Claude Code's MCP call is left to its hook (no session there)");
@@ -155,6 +182,25 @@ try {
   check(due(at(31, "Read")), "after half an hour without skills, the reminder");
   check(!due(at(32, "Read")) && !due(at(60, "Read")), "once per half hour");
   check(!due(at(60, "mcp__core-brain__skills_search")) && !due(at(89, "Read")) && due(at(91, "Read")), "a search restarts the clock");
+
+  // systemd holds the port between restarts and hands it over (LISTEN_FDS): nobody else can take it meanwhile.
+  const activator = "/usr/bin/systemd-socket-activate";
+  if (existsSync(activator)) {
+    const held = PORT + 1;
+    const activated = spawn(activator, ["-l", `127.0.0.1:${held}`, process.execPath, join(home, "plugins", "core-brain", "mcp", "http.mts")], {
+      env: { ...process.env, HOME: home, CORE_BRAIN_HOME: join(home, ".config", "core-brain"), CORE_BRAIN_MCP_PORT: String(held),
+        CORE_BRAIN_UPDATE_REGISTRY: "http://127.0.0.1:9/never" }, stdio: ["ignore", "ignore", "pipe"],
+    });
+    try {
+      await new Promise<void>((ready) => activated.stderr.on("data", (chunk) => { if (/Listening on/.test(String(chunk))) ready(); }));
+      const answer = await send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }), {}, "POST", "/mcp", held).catch(() => ({ status: 0 }));
+      check(answer.status === 200, "a port handed over by systemd is served (socket activation)");
+    } finally {
+      activated.kill();
+    }
+  } else {
+    console.log("SKIP socket activation: no systemd-socket-activate on this machine");
+  }
 } finally {
   child.kill();
   rmSync(home, { recursive: true, force: true });
