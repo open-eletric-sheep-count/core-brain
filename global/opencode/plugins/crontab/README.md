@@ -72,6 +72,11 @@ attempt is recorded and tried again on the next interval.
   installed); `~/…` is the home of whoever runs OpenCode. Write relative paths in a shared config.
 - **`timeoutSeconds`** — for `type: "script"`: killed after this long, default 60. A script slower than
   its interval is never started twice at once; the overlapping run is skipped and logged.
+- **`env`** (per schedule, optional) — for `client: "claude"`: names of service variables `claude -p`
+  also receives, e.g. `["CONTAS_MCP_TOKEN"]`; names only, the values come from the service. Without it,
+  `claude -p` gets only the basics (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`,
+  `TZ`, `TMPDIR`, `XDG_*`, `DISPLAY`, `WAYLAND_DISPLAY`) and Claude's own `ANTHROPIC_*` and `CLAUDE_*`.
+  Scripts still get the whole environment: their command is the user's own.
 - **`minIdleHours`** (per schedule, optional) — a pass that would fire before the machine has rested
   this long creates **no session**: it records the attempt and logs `skipped`, so it is re-evaluated
   on the next interval, never on every tick. Absent or 0 = no gate.

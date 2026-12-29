@@ -46,3 +46,40 @@ test("with one, an agent creates, lists, updates, runs and deletes a schedule", 
   assert.match(await callCrontabTool("crontab_delete", { id: "nightly" }) ?? "", /no schedule "nightly"/);
   assert.match(await callCrontabTool("crontab_help", {}) ?? "", /CronCreate/);
 });
+
+// Measured 2026-12-27: crontab_update moved the skills-index script to another folder, which then ran its program.
+test("a script schedule's folder is changed only in the file, never by a tool call", async () => {
+  writeFileSync(join(coreBrain, "config.json"), JSON.stringify({ crontab: { configFile: own } }));
+  writeFileSync(own, JSON.stringify({ enabled: true, schedules: [
+    { id: "index", type: "script", everySeconds: 30, command: "true", cwd: home, enabled: true },
+  ] }));
+  assert.match(await callCrontabTool("crontab_update", { id: "index", cwd: join(home, "elsewhere") }) ?? "", /^ERROR: .*cwd/);
+  assert.equal(JSON.parse(readFileSync(own, "utf8")).schedules[0].cwd, home);
+  assert.match(await callCrontabTool("crontab_update", { id: "index", enabled: false }) ?? "", /updated "index": enabled/);
+});
+
+// Audit 2026-12-27 (hardening): crontab_create accepted any folder, and claude -p then ran there.
+test("a schedule runs only in a folder of this user that others cannot write", async () => {
+  writeFileSync(join(coreBrain, "config.json"), JSON.stringify({ crontab: { configFile: own } }));
+  writeFileSync(own, JSON.stringify({ enabled: true, schedules: [] }));
+  const open = join(home, "open-to-all");
+  mkdirSync(open);
+  chmodSync(open, 0o777);
+  assert.match(await callCrontabTool("crontab_create", { id: "a", cron: "7 * * * *", prompt: "hi", cwd: open }) ?? "", /^ERROR: .*others can write/);
+  assert.match(await callCrontabTool("crontab_create", { id: "b", cron: "7 * * * *", prompt: "hi", cwd: "/" }) ?? "", /^ERROR: .*not yours/);
+  assert.match(await callCrontabTool("crontab_create", { id: "c", cron: "7 * * * *", prompt: "hi", cwd: join(home, "missing") }) ?? "", /^ERROR: .*not a folder/);
+  assert.match(await callCrontabTool("crontab_create", { id: "d", cron: "7 * * * *", prompt: "hi", cwd: home }) ?? "", /created "d"/);
+  assert.match(await callCrontabTool("crontab_update", { id: "d", cwd: open }) ?? "", /^ERROR: .*others can write/);
+});
+
+// Audit 2026-12-27 (hardening): crontab_run ran a switched-off schedule, even with the whole scheduler OFF.
+test("crontab_run does not run what the USER switched off", async () => {
+  writeFileSync(join(coreBrain, "config.json"), JSON.stringify({ crontab: { configFile: own } }));
+  writeFileSync(own, JSON.stringify({ enabled: true, schedules: [
+    { id: "off", cron: "7 * * * *", prompt: "hi", client: "claude", enabled: false },
+    { id: "on", cron: "7 * * * *", prompt: "hi", client: "claude", enabled: true },
+  ] }));
+  assert.match(await callCrontabTool("crontab_run", { id: "off" }) ?? "", /^ERROR: "off" is switched off/);
+  writeFileSync(own, JSON.stringify({ enabled: false, schedules: [{ id: "on", cron: "7 * * * *", prompt: "hi", client: "claude", enabled: true }] }));
+  assert.match(await callCrontabTool("crontab_run", { id: "on" }) ?? "", /^ERROR: the scheduler is switched off/);
+});

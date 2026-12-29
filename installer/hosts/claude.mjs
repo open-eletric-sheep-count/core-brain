@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { hostFiles } from "../agents.mjs";
-import { encodeJson, readJsonObject } from "../files.mjs";
+import { encodeJson, quotedPath, readJsonObject } from "../files.mjs";
 
 const OUR_HOOK_URL = /^http:\/\/127\.0\.0\.1:\d+\/hook\/claude(\/memory|\/changelog)?$/;
 const OUR_INJECT = /core-brain[\\/]context-inject\.mts/;
@@ -65,7 +65,7 @@ export const claude = {
     plan.write(path.join(paths.claude, "hooks", "core-brain", "core-brain-headers.mjs"), readFileSync(path.join(source, "hooks", "core-brain-headers.mjs")));
     plan.writeIfMissing(path.join(paths.claude, "context-inject.json"), readFileSync(path.join(source, "context-inject.json")));
     const settingsFile = path.join(paths.claude, "settings.json");
-    const settings = mergeClaudeHooks(readJsonObject(settingsFile), { port, injectCommand: `node "${inject}"`, token });
+    const settings = mergeClaudeHooks(readJsonObject(settingsFile), { port, injectCommand: `node ${quotedPath(inject)}`, token });
     plan.writeSecret(settingsFile, encodeJson(settings));
   },
 

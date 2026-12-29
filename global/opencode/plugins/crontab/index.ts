@@ -31,6 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { matchedBetween, parseCron } from "./cron.mts";
+import { listenerIsOurs } from "./listener-owner.mts";
 
 /** The plugin's own folder: the default place a `script` schedule runs in. */
 const PLUGIN_DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -70,6 +71,8 @@ export interface Schedule {
   cwd?: string;
   /** For `type: "script"`: killed after this many seconds. Default 60. */
   timeoutSeconds?: number;
+  /** For `client: "claude"`: names of service variables handed to `claude -p` on top of `claudeEnvironment`'s basics. */
+  env?: string[];
   /** Off unless true — a schedule without this flag never runs. */
   enabled?: boolean;
   /** Session title; the default template is `session-{timestamp}`. */
@@ -396,6 +399,7 @@ export function parseConfig(raw: unknown): CrontabConfig {
             ? row.minIdleHours
             : undefined,
           onlyIf: typeof row.onlyIf === "string" && row.onlyIf.trim() !== "" ? row.onlyIf.trim() : undefined,
+          env: envNames(row.env),
         });
       } else {
         console.warn(`${LOG} ignoring an invalid schedule row`);
@@ -501,6 +505,10 @@ function writeJson(file: string, value: unknown): void {
 function serviceCredentials(): { url: string; auth: string } | null {
   const service = readJson(SERVICE_FILE) as { url?: string; password?: string } | null;
   if (!service?.url || !service.password) return null;
+  if (!listenerIsOurs(service.url)) {
+    console.warn(`${LOG} ${service.url} is not an OpenCode of this user: its password is not sent`);
+    return null;
+  }
   const token = Buffer.from(`opencode:${service.password}`).toString("base64");
   return { url: service.url, auth: `Basic ${token}` };
 }
@@ -704,6 +712,25 @@ const CLAUDE_TIMEOUT_SECONDS = 3600;
  * Runs a prompt with `claude -p` on this machine (`client: "claude"`), in `cwd` (default: the home),
  * as `agent` when one is given. Its exit is written to `sessions.log`, like an OpenCode pass.
  */
+const BASIC_ENV = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ", "TMPDIR", "DISPLAY", "WAYLAND_DISPLAY"]);
+const BASIC_ENV_PREFIXES = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_"];
+
+function envNames(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const names = raw.filter((name): name is string => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+  return names.length > 0 ? names : undefined;
+}
+
+/**
+ * The environment `claude -p` runs with: the basics a session needs plus the names the row lists.
+ * The service's own variables (database passwords, tokens, the SSH agent) stay out unless listed.
+ */
+export function claudeEnvironment(source: NodeJS.ProcessEnv, extra: string[] = []): NodeJS.ProcessEnv {
+  const wanted = (name: string) =>
+    BASIC_ENV.has(name) || BASIC_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) || extra.includes(name);
+  return Object.fromEntries(Object.entries(source).filter(([name]) => wanted(name)));
+}
+
 async function runClaude(schedule: Schedule, text: string, state: Record<string, string>): Promise<boolean> {
   if (running.has(schedule.id)) {
     console.log(`${LOG} ${schedule.id}: still running — this run is skipped`);
@@ -712,14 +739,14 @@ async function runClaude(schedule: Schedule, text: string, state: Record<string,
   running.add(schedule.id);
   const startedAt = Date.now();
   const timeout = schedule.timeoutSeconds ?? CLAUDE_TIMEOUT_SECONDS;
-  const args = ["-p", text, ...(schedule.agent ? ["--agent", schedule.agent] : [])];
+  const args = ["-p", ...(schedule.agent ? ["--agent", schedule.agent] : []), "--", text];
   state[schedule.id] = new Date(startedAt).toISOString();
   writeJson(STATE_FILE, state);
   try {
     const code = await new Promise<number | null>((resolve) => {
       const child = spawn(process.env.CRONTAB_CLAUDE_BIN || "claude", args, {
         cwd: resolveCwd(schedule.cwd ?? "~", PLUGIN_DIR, os.homedir()),
-        env: process.env,
+        env: claudeEnvironment(process.env, schedule.env),
         stdio: "ignore",
       });
       const timer = setTimeout(() => {

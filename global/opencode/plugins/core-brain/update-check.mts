@@ -21,6 +21,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 interface Found { installed: string; latest: string; checkedAt: string }
 
+/**
+ * A plain semver (with an optional pre-release or build tag). Audit 2026-12-27: the registry's version went
+ * unchecked into a folder path (`mkdir` escaped the notices folder) and into the command the agent runs.
+ */
+const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
 const dataRoot = () => process.env.CORE_BRAIN_HOME || join(homedir(), ".config", "core-brain");
 const stateFile = () => join(dataRoot(), "update-check.json");
 const toldFolder = (version: string) => join(dataRoot(), "update-notices", version);
@@ -37,7 +43,7 @@ async function registryLatest(): Promise<string> {
   const response = await fetch(registry(), { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`npm answered ${response.status}`);
   const body = (await response.json()) as { version?: unknown };
-  if (typeof body.version !== "string") throw new Error("npm answered without a version");
+  if (typeof body.version !== "string" || !SEMVER.test(body.version)) throw new Error("npm answered without a valid version");
   return body.version;
 }
 
@@ -57,6 +63,7 @@ export async function checkForUpdate(options: { latest?: () => Promise<string>; 
   const installed = options.installed ?? installedVersion();
   try {
     const latest = await (options.latest ?? registryLatest)();
+    if (!SEMVER.test(latest)) throw new Error(`"${latest}" is not a version`);
     const found: Found = { installed, latest, checkedAt: new Date().toISOString() };
     mkdirSync(dataRoot(), { recursive: true });
     writeFileSync(`${stateFile()}.tmp`, JSON.stringify(found, null, 2));
@@ -70,7 +77,7 @@ export async function checkForUpdate(options: { latest?: () => Promise<string>; 
 function readFound(): Found | null {
   try {
     const found = JSON.parse(readFileSync(stateFile(), "utf8")) as Partial<Found>;
-    return typeof found.latest === "string" ? (found as Found) : null;
+    return typeof found.latest === "string" && SEMVER.test(found.latest) ? (found as Found) : null;
   } catch {
     return null;
   }

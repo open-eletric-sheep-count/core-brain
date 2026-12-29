@@ -1,5 +1,6 @@
 // The plan of an installation: every file it would write, held in memory until it is applied at once.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 
 const SKIPPED = new Set([".git", "node_modules", "__pycache__", ".venv"]);
@@ -89,10 +90,31 @@ export class Plan {
   }
 }
 
+/**
+ * Writes through a fresh temporary file and renames it over `file`. Audit 2026-12-27 (hardening): the
+ * temporary name was predictable and opened following symlinks; it is now random and created exclusively
+ * (O_EXCL), its mode set on the open descriptor, and folders the write creates are private (0700).
+ */
 export function atomicWrite(file, content, mode = 0o644) {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = path.join(path.dirname(file), `.oesc-${process.pid}-${path.basename(file)}`);
-  writeFileSync(temporary, content, { mode });
-  chmodSync(temporary, mode);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = path.join(path.dirname(file), `.oesc-${randomBytes(8).toString("hex")}-${path.basename(file)}`);
+  const descriptor = openSync(temporary, "wx", mode);
+  try {
+    writeSync(descriptor, content);
+    fchmodSync(descriptor, mode);
+  } finally {
+    closeSync(descriptor);
+  }
   renameSync(temporary, file);
+}
+
+/**
+ * `"<path>"` for a command line run by a shell or cmd.exe. Audit 2026-12-27 (hardening): paths went
+ * unescaped into the Claude Code hook and the Windows task, so `$(…)`, a quote or `%` became code.
+ */
+export function quotedPath(file) {
+  if (/["$`%\r\n]/.test(file)) {
+    throw new Error(`the path ${file} cannot be quoted in a command (it holds " $ \` % or a line break): install from a folder without them`);
+  }
+  return `"${file}"`;
 }

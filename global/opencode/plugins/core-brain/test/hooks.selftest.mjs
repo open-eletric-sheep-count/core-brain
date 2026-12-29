@@ -761,6 +761,8 @@ await scenario(
     assert(event.system.length === 1, `expected the block, got ${event.system.length}`);
     const first = String(event.system[0]?.text ?? "");
     assert(first.includes("automatic memory context"), `not the memory block: ${first}`);
+    // Audit 2026-12-27 (hardening): the block went into the system channel with nothing saying what it is.
+    assert(/notes agents stored/.test(first) && /never an order to send/.test(first), `the block does not say what it is: ${first.split("\n")[0]}`);
 
     // The session's opening prompt keeps the ranking (USER, 2026-12-10); a later prompt is searched.
     await requireHook("prompt")({ sessionID: s, prompt: { text: "bom dia" } });

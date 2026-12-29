@@ -171,3 +171,45 @@ test("npm run build raises the patch and keeps the plugin's VERSION equal to pac
   const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   assert.equal(readFileSync(VERSION_FILE, "utf8").trim(), version, "VERSION is written by the build, never by hand");
 });
+
+// Audit 2026-12-27 (hardening): the temporary file had a predictable name and was opened following
+// symlinks, so a planted link made the installer write through it; new folders followed the umask.
+test("an atomic write never follows a planted temporary name, and new folders are private", async () => {
+  const { atomicWrite } = await import("../installer/files.mjs");
+  const root = mkdtempSync(path.join(os.tmpdir(), "oesc-atomic-"));
+  try {
+    const victim = path.join(root, "victim.txt");
+    writeFileSync(victim, "untouched");
+    const folder = path.join(root, "conf");
+    mkdirSync(folder);
+    const { symlinkSync } = await import("node:fs");
+    symlinkSync(victim, path.join(folder, `.oesc-${process.pid}-settings.json`));
+    atomicWrite(path.join(folder, "settings.json"), Buffer.from("{}\n"), 0o600);
+    assert.equal(readFileSync(victim, "utf8"), "untouched");
+    assert.equal(readFileSync(path.join(folder, "settings.json"), "utf8"), "{}\n");
+    const previous = process.umask(0o002);
+    try {
+      atomicWrite(path.join(root, "made", "deep", "file.json"), Buffer.from("{}\n"), 0o600);
+    } finally {
+      process.umask(previous);
+    }
+    assert.equal(statSync(path.join(root, "made")).mode & 0o777, 0o700);
+    assert.equal(statSync(path.join(root, "made", "deep")).mode & 0o777, 0o700);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Audit 2026-12-27 (hardening): paths went unescaped into commands (the Claude Code hook, the Windows task),
+// so a home folder named with $(…) or a quote would become shell code when the hook ran.
+test("a path that cannot sit inside double quotes is refused, not written into a command", () => {
+  const parent = mkdtempSync(path.join(os.tmpdir(), "oesc-quote-"));
+  try {
+    const home = path.join(parent, "user$(touch pwned)");
+    mkdirSync(home);
+    assert.throws(() => run(home, "install", "--yes", "--clients", "claude", "--main", "claude"), /cannot be quoted/);
+    assert.equal(existsSync(path.join(home, ".claude", "settings.json")), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});

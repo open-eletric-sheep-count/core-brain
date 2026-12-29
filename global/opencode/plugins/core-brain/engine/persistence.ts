@@ -11,7 +11,7 @@
 // until the USER flips it, so a regression is one word away from a rollback.
 
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { writeJsonFileAtomic } from "./atomic-json.ts";
@@ -132,12 +132,24 @@ function moveJsonStoreToLegacy(root: string): number {
   return moved;
 }
 
+/**
+ * The store holds every namespace, private ones included, so it is the user's alone whatever the umask.
+ * Audit 2026-12-27 (hardening): the folder came out 0775 and memory.db 0644 under umask 0002.
+ */
+function keepPrivate(root: string, file: string): void {
+  chmodSync(root, 0o700);
+  for (const path of [file, `${file}-wal`, `${file}-shm`]) {
+    if (existsSync(path)) chmodSync(path, 0o600);
+  }
+}
+
 export function databaseFor(root: string): Db {
   const file = join(root, "memory.db");
   const found = open.get(file);
   if (found) return found;
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL;");
+  keepPrivate(root, file);
   db.exec("PRAGMA synchronous = NORMAL;");
   db.exec(SCHEMA);
   ensureScoreColumn(db);

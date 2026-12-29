@@ -20,7 +20,7 @@
 
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -80,6 +80,14 @@ function config(): string[] {
   } catch {
     return [DEFAULT_SKILLS_DIR];
   }
+}
+
+/**
+ * Whether `path` is the manifest of skill `id` in one of `sources`: `<source>/<id>/SKILL.md`, nothing else.
+ * Measured 2026-12-27: an index row pointing at any file made skills_load print that file.
+ */
+export function isSkillManifest(path: string, id: string, sources: string[] = config()): boolean {
+  return sources.some((source) => resolve(path) === join(resolve(source), id, "SKILL.md"));
 }
 
 /** The name and description of one SKILL.md, from its front matter when it has one. */

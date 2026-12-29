@@ -4,9 +4,15 @@
 //   1. `fill` puts EVERY group in the prompt, numbered, and leaves no marker behind;
 //   2. `parseUnions` reads one union per group out of a single answer;
 //   3. a missing block stays `null` — the group is ignored, never guessed;
-//   4. the markers `## 1`, `### 1` and `**1**` are all accepted.
+//   4. the markers `## 1`, `### 1` and `**1**` are all accepted;
+//   5. the engine is found where it recorded itself (`engine.json`), never by guessing a path.
+//   6. the dream model and memoryMaxChars come from the USER's config.json, the file the engine reads.
 
-const { fill, parseUnions } = await import("../scripts/dream-synthesize.mts");
+const { engineDir, fill, parseUnions, readDreamModel, readMemoryMaxChars } = await import("../scripts/dream-synthesize.mts");
+const { recordEngineHome } = await import("../../../opencode/plugins/core-brain/engine-home.ts");
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+const { tmpdir } = await import("node:os");
+const { join } = await import("node:path");
 
 let failures = 0;
 const check = (name, ok, detail) => {
@@ -45,6 +51,29 @@ check("accepts ### and **n**", shapes[0] === "alfa" && shapes[1] === "beta", JSO
 
 const extra = parseUnions("## 1\nalpha\n\n## 7\nout of range", 1);
 check("a block out of range does not spoil the rest", extra[0] === "alpha" && extra[1] === undefined, JSON.stringify(extra));
+
+// --- 5: the engine is found through engine.json ---------------------------------------------
+const home = mkdtempSync(join(tmpdir(), "dream-engine-"));
+const thrown = (run) => { try { run(); return ""; } catch (error) { return String(error.message); } };
+check("no engine.json: a clear error, not a crash", thrown(() => engineDir(home)).includes("engine.json"), thrown(() => engineDir(home)));
+writeFileSync(join(home, "engine.json"), JSON.stringify({ dir: join(home, "nowhere") }));
+check("engine.json naming no engine is refused", thrown(() => engineDir(home)).includes("names no engine"), thrown(() => engineDir(home)));
+const engine = join(import.meta.dirname, "..", "..", "..", "opencode", "plugins", "core-brain");
+recordEngineHome(home, engine);
+check("the folder the engine records is the one the dream uses", engineDir(home) === engine, thrown(() => engineDir(home)));
+
+// --- 6: the settings come from the USER's config.json, as the engine reads them --------------
+const fakeEngine = join(home, "engine");
+mkdirSync(fakeEngine);
+writeFileSync(join(fakeEngine, "store.ts"), "");
+writeFileSync(join(fakeEngine, "config.json"), JSON.stringify({ memoryMaxChars: 300, dream: { model: { providerID: "mirror", id: "m" } } }));
+recordEngineHome(home, fakeEngine);
+writeFileSync(join(home, "config.json"), JSON.stringify({ memoryMaxChars: 500, dream: { model: { providerID: "user", id: "u" } } }));
+check("the dream model comes from the USER's config.json", readDreamModel(home)?.providerID === "user", JSON.stringify(readDreamModel(home)));
+check("memoryMaxChars comes from the USER's config.json", readMemoryMaxChars(home) === 500, String(readMemoryMaxChars(home)));
+rmSync(join(home, "config.json"));
+check("without it, the engine's own config.json is used", readDreamModel(home)?.providerID === "mirror", JSON.stringify(readDreamModel(home)));
+rmSync(home, { recursive: true, force: true });
 
 console.log(failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -32,6 +32,7 @@ cpSync(join(PLUGINS, "core-brain", "engine"), join(home, "plugins", "core-brain"
 cpSync(join(PLUGINS, "core-brain", "labs.mts"), join(home, "plugins", "core-brain", "labs.mts"));
 cpSync(join(PLUGINS, "core-brain", "update-check.mts"), join(home, "plugins", "core-brain", "update-check.mts"));
 cpSync(join(PLUGINS, "core-brain", "service-token.mts"), join(home, "plugins", "core-brain", "service-token.mts"));
+cpSync(join(PLUGINS, "core-brain", "engine-home.ts"), join(home, "plugins", "core-brain", "engine-home.ts"));
 writeFileSync(join(home, "plugins", "skill-gateway", "config.json"),
   JSON.stringify({ sources: ["~/skills"], skills: { "mail-secret": { agents: ["MAILER"] } } }));
 skill("pdf-tools", "Extract text from a pdf.");
@@ -76,6 +77,8 @@ try {
   const hello = await rpc("initialize", { protocolVersion: "2025-06-18" });
   check(hello.result.protocolVersion === "2025-06-18" && /skills_search/.test(hello.result.instructions), "initialize carries the instructions");
   check((await send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status === 202, "a notification gets 202");
+  const recorded = JSON.parse(readFileSync(join(home, ".config", "core-brain", "engine.json"), "utf8"));
+  check(recorded.dir === join(home, "plugins", "core-brain"), "the service records where its engine is (engine.json)");
   const tools = (await rpc("tools/list")).result.tools.map((row: { name: string }) => row.name);
   check(tools.join() === "skills_search,skills_load,skills_help", "the three skill tools are listed");
   const onSkills = async (method: string, params: object = {}) =>

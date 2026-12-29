@@ -18,9 +18,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-import { createConfiguredEmbedder } from "../../../plugins/core-brain/engine/embedder.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DATA_ROOT = process.env.CORE_BRAIN_HOME || join(homedir(), ".config", "core-brain");
 const SERVICE_FILE = process.env.OPENCODE_SERVICE_FILE || join(homedir(), ".local", "state", "opencode", "service.json");
@@ -33,30 +31,52 @@ const ANSWER_TIMEOUT_MS = Number(process.env.DREAM_ANSWER_TIMEOUT_MS || 1_800_00
 const POLL_MS = 2_000;
 /** The ceiling for one union (USER, 2026-11-22): `memoryMaxChars` in the config — the same key the
  *  store enforces — so the worker never writes a text the store would refuse. 650 when absent. */
-function readMemoryMaxChars(): number {
-  for (const file of [join(DATA_ROOT, "config.json"), PLUGIN_CONFIG]) {
-    try {
-      if (!existsSync(file)) continue;
-      const value = JSON.parse(readFileSync(file, "utf8"))?.memoryMaxChars;
-      if (typeof value === "number" && Number.isFinite(value) && value >= 50) return Math.floor(value);
-    } catch {
-      /* a broken file falls through to the next candidate */
-    }
+export function readMemoryMaxChars(dataRoot: string = DATA_ROOT): number {
+  try {
+    const value = JSON.parse(readFileSync(configFile(dataRoot), "utf8"))?.memoryMaxChars;
+    if (typeof value === "number" && Number.isFinite(value) && value >= 50) return Math.floor(value);
+  } catch {
+    /* a missing or broken file keeps the default */
   }
   return 650;
 }
 const SKILL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 
-/** The plugin config of this tree — the same `config.json` the taulukko layer overrides. */
-const PLUGIN_CONFIG = join(SKILL_DIR, "..", "..", "plugins", "core-brain", "config.json");
+/**
+ * The folder of the engine, as the engine itself recorded it in `<memory-home>/engine.json` when it
+ * last started. Never guessed from this script's folder: skills and plugins move independently.
+ */
+export function engineDir(dataRoot: string = DATA_ROOT): string {
+  const file = join(dataRoot, "engine.json");
+  let dir: unknown;
+  try {
+    dir = JSON.parse(readFileSync(file, "utf8"))?.dir;
+  } catch {
+    throw new Error(`${file} is missing or unreadable: start the Core Brain service (or OpenCode) once, then run the dream again`);
+  }
+  if (typeof dir !== "string" || !existsSync(join(dir, "store.ts"))) {
+    throw new Error(`${file} names no engine (${String(dir)}): start the Core Brain service (or OpenCode) once, then run the dream again`);
+  }
+  return dir;
+}
 
-/** The model the dream's sessions use (USER, 2026-11-21): `dream.model` in the plugin config, so
+/**
+ * The `config.json` the engine itself reads (store.ts resolveConfigPath): the USER's, in the memory
+ * home, when it exists; the engine's own copy otherwise. Until 2026-12-29 the dream read only the
+ * engine's copy, so a model changed in the USER's file never reached it.
+ */
+function configFile(dataRoot: string): string {
+  const own = join(dataRoot, "config.json");
+  return existsSync(own) ? own : join(engineDir(dataRoot), "config.json");
+}
+
+/** The model the dream's sessions use (USER, 2026-11-21): `dream.model` in the config, so
  *  the community default (the local engine) can be replaced per install — taulukko points it at
  *  deepseek-flash low. **A blank entry means the OpenCode default** (USER, 2026-11-22): the session
  *  is created without a model and inherits the default agent's, which is the community default. */
-function readDreamModel(): Record<string, unknown> | null {
+export function readDreamModel(dataRoot: string = DATA_ROOT): Record<string, unknown> | null {
   try {
-    const config = JSON.parse(readFileSync(PLUGIN_CONFIG, "utf8"));
+    const config = JSON.parse(readFileSync(configFile(dataRoot), "utf8"));
     const model = config?.dream?.model;
     if (!model || typeof model !== "object") return null;
     const providerID = String((model as Record<string, unknown>).providerID ?? "").trim();
@@ -328,7 +348,9 @@ async function dreamInANewSession(prompt: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const { createEngine } = await import("../../../plugins/core-brain/store.ts");
+  const dir = engineDir();
+  const { createEngine } = await import(pathToFileURL(join(dir, "store.ts")).href);
+  const { createConfiguredEmbedder } = await import(pathToFileURL(join(dir, "engine", "embedder.ts")).href);
   const engine = createEngine({ embedder: createConfiguredEmbedder() });
 
   const listing = await engine.invoke("SYSTEM", {

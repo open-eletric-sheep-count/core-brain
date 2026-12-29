@@ -20,9 +20,9 @@
 //   SessionStart(compact)       → the block again, since the compaction dropped it
 //   PreToolUse(core_memory)     → the caller written into the input
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 export const MAIN_AGENT = process.env.CORE_BRAIN_CLAUDE_MAIN_AGENT || "ORACLE";
 export const NAMELESS = "SUBAGENT";
@@ -86,10 +86,23 @@ async function freshBlock(caller: string): Promise<string> {
   return text;
 }
 
+/**
+ * The text of a transcript a hook named, read only when it is a regular file under `folder`.
+ * Audit 2026-12-27 (hardening): any path was read, a FIFO included, and that read blocks the service.
+ */
+export function readTranscript(path: string, folder?: string): string {
+  const real = realpathSync(path);
+  if (folder !== undefined && !real.startsWith(realpathSync(folder) + sep)) {
+    throw new Error(`transcript ${path} is outside ${folder}`);
+  }
+  if (!statSync(real).isFile()) throw new Error(`transcript ${path} is not a regular file`);
+  return readFileSync(real, "utf8");
+}
+
 /** The text of the user and assistant messages of a Claude Code transcript (JSON lines). */
 export function transcriptMessages(path: string): Array<{ role: string; content: string }> {
   const messages: Array<{ role: string; content: string }> = [];
-  for (const line of readFileSync(path, "utf8").split("\n")) {
+  for (const line of readTranscript(path, join(claudeFolder(), "projects")).split("\n")) {
     let entry: any;
     try { entry = JSON.parse(line); } catch { continue; }
     const message = entry?.message;

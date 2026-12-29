@@ -3,6 +3,7 @@
 //   node mcp/test/claude-memory.selftest.mts
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,7 +77,8 @@ test("the session start carries the memory block once; a compaction brings it ba
 test("a durable sentence in a prompt is learned; the transcript before a compaction too", async () => {
   await memory.onClaudeMemoryHook({ ...main, hook_event_name: "UserPromptSubmit", prompt: "From now on, always run the linter before every commit." });
   assert.match(await call(main, { op: "recall", query: "linter commit" }), /always run the linter/);
-  const transcript = join(root, "transcript.jsonl");
+  mkdirSync(join(claude, "projects", "p"), { recursive: true });
+  const transcript = join(claude, "projects", "p", "transcript.jsonl");
   writeFileSync(transcript, [
     { type: "user", message: { role: "user", content: "Remember that the invoices folder is never synced to the cloud." } },
     { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Understood." }] } },
@@ -90,4 +92,17 @@ test("the tool is listed with the plugin's own schema, and help needs no caller"
   assert.equal(tool.name, "core_memory");
   assert.ok(!JSON.stringify(tool.inputSchema).includes("claudeCaller"));
   assert.match(await memory.callMemoryTool({ op: "help" }), /core_memory/);
+});
+
+// Audit 2026-12-27 (hardening): PreCompact read any path it was given, a FIFO included (the read blocks).
+test("a transcript is read only as a file under the Claude projects folder", async () => {
+  const outside = join(root, "elsewhere.jsonl");
+  writeFileSync(outside, JSON.stringify({ type: "user", message: { role: "user", content: "Remember that the garage code is never written down." } }));
+  assert.deepEqual(await memory.onClaudeMemoryHook({ ...main, hook_event_name: "PreCompact", trigger: "auto", transcript_path: outside }), {});
+  assert.doesNotMatch(await call(main, { op: "recall", query: "garage code written" }), /garage code/);
+  const fifo = join(claude, "projects", "p", "fifo.jsonl");
+  execFileSync("mkfifo", [fifo]);
+  const answer = memory.onClaudeMemoryHook({ ...main, hook_event_name: "PreCompact", trigger: "auto", transcript_path: fifo });
+  const late = new Promise((done) => setTimeout(() => done("blocked"), 3000).unref());
+  assert.deepEqual(await Promise.race([answer, late]), {});
 });

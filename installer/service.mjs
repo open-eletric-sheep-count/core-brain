@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
-import { atomicWrite } from "./files.mjs";
+import { atomicWrite, quotedPath } from "./files.mjs";
 
 const NAME = "core-brain-mcp";
 const LABEL = "org.oesc.core-brain-mcp";
@@ -85,7 +85,7 @@ export function serviceFor(platform, home) {
       content: null,
       start({ node, server, port }) {
         // A logon task has no environment of its own: the port travels in the command.
-        const command = `cmd /c "set CORE_BRAIN_MCP_PORT=${port}&& "${node}" "${server}""`;
+        const command = `cmd /c "set CORE_BRAIN_MCP_PORT=${port}&& ${quotedPath(node)} ${quotedPath(server)}"`;
         run("schtasks", ["/Create", "/F", "/TN", NAME, "/SC", "ONLOGON", "/TR", command]);
         run("schtasks", ["/Run", "/TN", NAME]);
       },

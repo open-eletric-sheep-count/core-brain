@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { agents, plugin } from "./claude-memory.mts";
+import { agents, plugin, readTranscript } from "./claude-memory.mts";
 
 export const CODEX_AGENT = "codex";
 
@@ -116,7 +116,7 @@ function transcriptRows(input: Record<string, any>): any[] {
   if (typeof input.transcript_path !== "string" || !input.transcript_path) {
     throw new Error("Compact SessionStart requires transcript_path");
   }
-  const lines = readFileSync(input.transcript_path, "utf8").split("\n");
+  const lines = readTranscript(input.transcript_path).split("\n");
   const rows: any[] = [];
   for (let index = 0; index < lines.length; index++) {
     if (!lines[index].trim()) continue;

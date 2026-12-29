@@ -9,7 +9,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { INDEX_FILE, logSkillLoad, logSkillSearch, type Skill } from "./skill-gateway.mts";
+import { INDEX_FILE, isSkillManifest, logSkillLoad, logSkillSearch, type Skill } from "./skill-gateway.mts";
 import { searchSkills } from "./skill-vectors.mts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -126,7 +126,7 @@ export async function callSkillTool(name: string, args: Record<string, unknown>,
 
   const id = String(args.skill);
   const skills: Skill[] = JSON.parse(readFileSync(INDEX_FILE, "utf8")).skills ?? [];
-  const skill = skills.find((row) => row.id === id);
+  const skill = skills.find((row) => row.id === id && isSkillManifest(String(row.path), id));
   // Claude Code's loads are logged by its PostToolUse hook (skill-usage), which knows the session.
   if (client !== "claude") logSkillLoad({ client, skill: id, via: "skills_load", found: Boolean(skill && allowed(id, agent, rules)) });
   // A hidden skill answers like one that does not exist: the answer must not confirm that it is there.

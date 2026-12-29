@@ -1,8 +1,20 @@
 {
   "source": "core-brain",
   "title": "core-brain",
-  "version": "2026-12-26.1",
+  "version": "2026-12-29.1",
   "entries": [
+    {
+      "version": "2026-12-29.1",
+      "date": "2026-12-29",
+      "title": "Tighter crontab and memory tools: script folders, run folders, switched-off schedules, agent names, skills_load",
+      "changes": [
+        "`crontab_update` on a `type: \"script\"` schedule refuses a new `cwd` with an ERROR and changes nothing: that folder is changed only in the crontab file, by the USER.",
+        "`skills_load` answers `no skill called …` for an index row whose path is not `<source>/<id>/SKILL.md`.",
+        "`crontab_create` and `crontab_update` refuse a `cwd` that is not a folder of this user, or that other users can write.",
+        "`crontab_run` refuses a schedule that is switched off, and every schedule while the scheduler is OFF: ask the USER before switching anything on.",
+        "`core_memory` refuses an agent name holding `/`, `\\\\`, `.` or `..`."
+      ]
+    },
     {
       "version": "2026-12-26.1",
       "date": "2026-12-26",

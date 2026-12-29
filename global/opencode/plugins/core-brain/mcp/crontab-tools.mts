@@ -7,6 +7,7 @@
 // the next install, so a change written there would be lost.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 type Cron = typeof import("../../crontab/cron.mts");
@@ -62,7 +63,8 @@ Tools
   crontab_list                         every schedule: when it runs next, when it ran last
   crontab_update { id, …fields }       change some fields
   crontab_delete { id }                remove it
-  crontab_run { id }                   run it now, once (the gates minIdleHours/onlyIf still apply)
+  crontab_run { id }                   run it now, once (the gates minIdleHours/onlyIf still apply; a
+                                       schedule or scheduler that is switched off does not run)
 
 A new cron schedule waits for its next matching minute. recurring: false runs once and is removed.
 Older rows may use everySeconds instead of cron, or type "script" with a command: listed, editable.
@@ -89,6 +91,24 @@ function writeDoc(doc: Row): void {
 
 const READ_ONLY = () => `ERROR: the schedules are read-only here: no file of your own is configured (core-brain config ` +
   `"crontab": { "configFile": "<path>" }). The plugin's own file would be overwritten by the next install. Nothing changed.`;
+
+/**
+ * Why a run folder is refused, or null: it must be a folder of this user that other users cannot write.
+ * Audit 2026-12-27 (hardening): any folder was accepted, and `claude -p` then ran there.
+ */
+function folderProblem(cwd: string, { resolveCwd }: Plugin): string | null {
+  const folder = resolveCwd(cwd, PLUGIN_DIR, os.homedir());
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(folder);
+  } catch {
+    return `ERROR: cwd ${folder} is not a folder. Nothing changed.`;
+  }
+  if (!stat.isDirectory()) return `ERROR: cwd ${folder} is not a folder. Nothing changed.`;
+  if (typeof process.getuid === "function" && stat.uid !== process.getuid()) return `ERROR: cwd ${folder} is not yours. Nothing changed.`;
+  if (stat.mode & 0o002) return `ERROR: cwd ${folder}: others can write there. Nothing changed.`;
+  return null;
+}
 
 /** The fields a tool call may set, checked; the error names the first bad one. */
 function fieldsOf(args: Row, { parseCron }: Cron): Row | string {
@@ -131,6 +151,10 @@ export async function callCrontabTool(name: string, args: Row): Promise<string |
   const index = doc.schedules.findIndex((row) => row.id === id);
   if (name === "crontab_run") {
     if (index < 0) return `ERROR: no schedule "${id}".`;
+    if (doc.enabled === false) return "ERROR: the scheduler is switched off; only the USER switches it on. Nothing ran.";
+    if (doc.schedules[index].enabled === false) {
+      return `ERROR: "${id}" is switched off; ask the USER before crontab_update { enabled: true }. Nothing ran.`;
+    }
     const config = parseConfig({ ...doc, enabled: true, schedules: [{ ...doc.schedules[index], enabled: true }] });
     const schedule = config.schedules?.[0];
     if (!schedule) return `ERROR: "${id}" is not a valid schedule; crontab_list shows it.`;
@@ -139,6 +163,8 @@ export async function callCrontabTool(name: string, args: Row): Promise<string |
   if (!writable()) return READ_ONLY();
   const fields = fieldsOf(args, cron);
   if (typeof fields === "string") return fields;
+  const refused = typeof fields.cwd === "string" ? folderProblem(fields.cwd, plugin) : null;
+  if (refused) return refused;
   if (name === "crontab_create") {
     if (fields.cron === undefined || typeof fields.prompt !== "string" || !fields.prompt.trim()) {
       return "ERROR: crontab_create needs cron and prompt.";
@@ -155,6 +181,9 @@ export async function callCrontabTool(name: string, args: Row): Promise<string |
     doc.schedules.splice(index, 1);
     writeDoc(doc);
     return `deleted "${id}"`;
+  }
+  if (doc.schedules[index].type === "script" && fields.cwd !== undefined) {
+    return `ERROR: "${id}" is a script: its cwd changes only in ${configFile()}, never through a tool. Nothing changed.`;
   }
   doc.schedules[index] = { ...doc.schedules[index], ...fields };
   if (fields.cron !== undefined) delete doc.schedules[index].everySeconds;

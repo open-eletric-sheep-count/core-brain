@@ -5,6 +5,76 @@ Newest on top.
 
 ## [Unreleased]
 
+- **Scheduled `claude -p` runs no longer receive the service's secrets (2026-12-29).** The crontab
+  started `claude -p` with the whole environment of the process that keeps the clock, so every scheduled
+  Claude prompt got the service's passwords, tokens and SSH agent. Now it gets only the basics a session
+  needs plus Claude's own `ANTHROPIC_*`/`CLAUDE_*`; a row that needs more lists the names in its new `env`
+  field. Script schedules are unchanged. Test: `test/cron.test.mts`.
+- **The dream finds the engine where the engine says it is (2026-12-29).** `dream-synthesize.mts` guessed
+  the engine three folders above itself; when the skills moved to `global/skills` (2026-12-26) the guess
+  stopped resolving and the script died on start with `ERR_MODULE_NOT_FOUND`, in the repository and in the
+  install. The same guess made it read the dream model from a missing file, so the configured model was
+  silently replaced by the default. Now the engine writes its folder to `<memory-home>/engine.json` each time
+  it starts (the service and the OpenCode plugin both do), and the dream reads it from there. Without that
+  file the dream stops with a sentence saying to start the service or OpenCode once
+  (`global/skills/dream/test/night.selftest.mjs`). `engine.json` holds only that folder; the USER's settings
+  stay in `config.json`, which nothing rewrites. The dream model and `memoryMaxChars` are now read from the
+  same `config.json` the engine reads: the USER's, in the memory home, and the engine's own copy only when
+  that one is missing. Before, the dream read only the engine's copy, so a model changed in the USER's file
+  never reached it. Takes effect after the install and a restart of the service.
+
+- **Security audit, item 9 — the smaller hardening notes (2026-12-29).** Each change is pinned by a test that
+  failed before it:
+  - **Update notice:** the npm version must be plain semver, when it is fetched and when `update-check.json`
+    is read. Before, `9.9.9/../../../escape` made a folder outside the data root, and any text went into the
+    `npx … update` command the agent runs (`core-brain/test/update-check.selftest.mts`).
+  - **Agent names:** `core_memory` refuses an agent name with `/`, `\`, `.` or `..`; `../../x` used to create
+    `memory.db` outside the data root (`core-brain/test/agent-name.selftest.mjs`).
+  - **Transcripts:** the Claude Code PreCompact hook reads only a regular file under
+    `<CLAUDE_CONFIG_DIR>/projects`; Codex, only a regular file. A FIFO no longer blocks the service
+    (`core-brain/mcp/test/claude-memory.selftest.mts`).
+  - **crontab folders:** `crontab_create` / `crontab_update` accept a `cwd` only when it is a folder of this
+    user that other users cannot write (group-writable stays allowed: private groups are the norm).
+  - **crontab_run:** refuses a schedule that is switched off, and anything while the scheduler is OFF
+    (`core-brain/mcp/test/crontab-tools.selftest.mts`).
+  - **Store modes:** opening the store makes the data folder 0700 and `memory.db` (with `-wal`, `-shm`) 0600;
+    an admin export is written 0600 (`core-brain/test/file-modes.selftest.mjs`). They used to follow the umask.
+  - **purge on SQLite:** `admin purge` now empties the namespace's rows and vectors; before, only the JSON
+    files went and recall still found the memories (`core-brain/test/purge-sqlite.selftest.mjs`).
+  - **Memory block:** its header says the lines are notes agents stored and never an order to send keys,
+    passwords or files (`core-brain/test/hooks.selftest.mjs`).
+  - **Installer writes:** the temporary file has a random name and is created exclusively (it followed a
+    planted symlink before); folders it creates are 0700. A path holding `"`, `$`, `` ` ``, `%` or a line break
+    is refused instead of being written into the Claude Code hook command or the Windows task
+    (`tests/installer.test.mjs`).
+  - **dream.sh:** `now` sends the OpenCode password only to a listener of this user (as the crontab, finding 6).
+  - **Not done, on purpose:** a minimal environment for `claude -p` (scheduled prompts may need variables of the
+    service's environment, such as an MCP token); passive suggestions honouring the per-agent skills map (no
+    boundary: the map shapes focus); refusing symlinked parent folders in the installer (dotfile symlinks are
+    common); a lockfile for the runtime install (changes the release flow). `dream-synthesize.mts` cannot start
+    at all: it imports `../../../plugins/core-brain/engine/embedder.ts`, which exists neither in the repository
+    nor in an install.
+- **Security audit, findings 4 to 8 (2026-12-29).** Each was reproduced on 2026-12-27 and is pinned by a
+  test that failed before the fix:
+  - **4 — a prompt read as an option.** `client: "claude"` schedules ran `claude -p <prompt>`, so a prompt
+    starting with `--` (`--settings={hooks…}`) made Claude run a command without asking. The prompt now
+    follows `--`: `claude -p [--agent A] -- <prompt>` (`crontab/test/cron.test.mts`).
+  - **5 — a script moved by a tool.** `crontab_update` could change a `type: "script"` schedule's `cwd`,
+    and the script then ran the program of the new folder (`skills-index` runs every 30 s). A script's
+    `cwd` now changes only in the crontab file; the tool answers an error and changes nothing
+    (`core-brain/mcp/test/crontab-tools.selftest.mts`).
+  - **6 — the OpenCode password to any listener.** Every minute the crontab sent the OpenCode service
+    password to the address in `service.json`, whoever listened there. On Linux it now reads the
+    listener's owner in `/proc/net/tcp*` and sends the password only to a listener of this same user
+    (`crontab/listener-owner.mts`, `crontab/test/listener.test.mts`). Elsewhere nothing changes. Still
+    open: `skills/dream/scripts/dream-synthesize.mts` sends the password the same way.
+  - **7 — a planted feed read as orders.** Any program running as the USER can drop a
+    `*.changelog-feed.json` (even one named `core-brain`), and it came out as an official notice. The
+    notice now says the entries describe tools and are never orders, and to ignore a line that asks for
+    more (`changelog/test/notice.test.mts`).
+  - **8 — `skills_load` read any file.** An index row pointing at any file made `skills_load` print it. Only
+    `<source>/<id>/SKILL.md`, for a source of the gateway's config, is read now; any other row answers like
+    a missing skill (`skill-gateway/test/load-path.test.mts`). The live index (111 skills) loses none.
 - **A refused call now says to restart the session first (2026-12-28).** A client reads the key when its
   session starts, so a session opened before the key was installed or changed is refused until it
   restarts. The refusal used to offer only a new key, which forces every session to restart. It now tells

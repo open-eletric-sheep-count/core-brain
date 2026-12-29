@@ -102,6 +102,30 @@ When it is refused
 EOF
 }
 
+# True when the listener at the url runs as this user, read from /proc/net/tcp*; true where those
+# tables cannot be read (not Linux). Measured 2026-12-29: with OpenCode stopped, `now` sent its password
+# to whoever held the port. Twin of plugins/crontab/listener-owner.mts.
+listener_is_ours() { # <url>
+  python3 - "$1" <<'PY_LISTENER'
+import os, sys, urllib.parse
+port = urllib.parse.urlparse(sys.argv[1]).port or 80
+tables = []
+for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+    try:
+        tables.append(open(name).read())
+    except OSError:
+        pass
+if not tables:
+    sys.exit(0)
+for table in tables:
+    for line in table.splitlines()[1:]:
+        columns = line.split()
+        if len(columns) >= 8 and columns[3] == "0A" and int(columns[1].rsplit(":", 1)[1], 16) == port:
+            sys.exit(0 if int(columns[7]) == os.getuid() else 1)
+sys.exit(1)
+PY_LISTENER
+}
+
 # Wakes one agent with `prompt`: opens a session on the local service and sends it.
 # ONE home for that call — the dream is woken here, and nothing else needs it.
 wake_agent() { # <title-prefix> <prompt> <dry 0|1>
@@ -112,6 +136,7 @@ wake_agent() { # <title-prefix> <prompt> <dry 0|1>
   url="$(python3 -c "import json;print(json.load(open('$SERVICE_FILE')).get('url',''))")"
   password="$(python3 -c "import json;print(json.load(open('$SERVICE_FILE')).get('password',''))")"
   [ -n "$url" ] && [ -n "$password" ] || { echo "ERROR: service file without url/password" >&2; return 1; }
+  listener_is_ours "$url" || { echo "ERROR: $url is not an OpenCode of this user: its password is not sent" >&2; return 1; }
   auth="$(python3 -c "import base64;print(base64.b64encode(('opencode:$password').encode()).decode())")"
 
   title="$prefix-$(date +%Y%m%d-%H%M)"

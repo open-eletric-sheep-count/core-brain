@@ -28,6 +28,7 @@ import { onboardingNotice } from "../../skill-gateway/skill-onboarding.mts";
 import { startUpdateCheck, updateNotice } from "../update-check.mts";
 import { trainNewQuestions } from "../../skill-gateway/skill-vectors.mts";
 import { carriesToken, RESET_HINT } from "../service-token.mts";
+import { recordEngineHome } from "../engine-home.ts";
 
 /** How often the service looks for new search-questions.txt files to train on. */
 const TRAIN_EVERY_MS = 30_000;
@@ -171,6 +172,7 @@ server.listen(address, () => {
   import("../../crontab/index.ts")
     .then(({ startClock }) => startClock("service"))
     .catch((error) => console.error(`[core-brain mcp] no clock: ${error?.message ?? error}`));
+  recordEngineHome();
   warmPassiveSearch();
   trainOnTimer();
   startUpdateCheck();

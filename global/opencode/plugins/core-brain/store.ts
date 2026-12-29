@@ -5,7 +5,7 @@
 // Zero runtime npm dependencies: Node builtins only (spec Q2).
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -683,6 +683,15 @@ function resolveConfigPath(options: EngineOptions, dataRoot: string): string {
 }
 
 const AGENT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * An agent name becomes `agents/<name>/`, so it must be one folder name. Audit 2026-12-27: `../` made the
+ * store create memory.db outside the data root. Looser than AGENT_NAME_PATTERN on purpose: a caller's agent
+ * type may carry a `:` (plugin agents), and that is still one folder name.
+ */
+function isFolderName(name: string): boolean {
+  return name !== "" && name !== "." && name !== ".." && !/[\/\\\0]/.test(name);
+}
 
 /**
  * Loads + validates `agents[]` at init, BEFORE any read/write (§6.4):
@@ -2290,8 +2299,12 @@ export function createEngine(options: EngineOptions = {}): Engine {
         }
       }
       const recordsFile = recordsFileFor(root, target);
-      if (existsSync(recordsFile)) unlinkSync(recordsFile);
       const vectorsFile = vectorsFileFor(root, target);
+      if (sqliteEnabled()) {
+        writeRecordsToDb(recordsFile, []);
+        writeVectorsToDb(vectorsFile, {});
+      }
+      if (existsSync(recordsFile)) unlinkSync(recordsFile);
       if (existsSync(vectorsFile)) unlinkSync(vectorsFile);
       return { ok: true, action: "purge", detail: `removed namespace '${nsLabel(target)}'` };
     }
@@ -2345,6 +2358,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       }
       const document = { version: 1, exportedAt: new Date().toISOString(), namespaces };
       writeFileAtomic(file, document);
+      chmodSync(file, 0o600); // every namespace, private ones included
       return {
         ok: true,
         action: "export",
@@ -2904,6 +2918,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
   }
 
   async function invoke(agentName: string, request: CoreMemoryRequest): Promise<CoreMemoryResult> {
+    if (!isFolderName(agentName)) {
+      throw new Error(`core_memory: the agent name '${agentName}' is not a folder name (no '/', '\\', '.' or '..')`);
+    }
     const policy = requirePolicy(agentName);
     if (!request || typeof request !== "object") {
       throw new Error("core_memory: request must be an object");

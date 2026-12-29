@@ -74,9 +74,48 @@ test("a one-shot Claude Code prompt runs claude -p as the agent, then leaves the
   assert.equal(await crontab.fire(once, config, {}), true);
   const [cwd, ...args] = readFileSync(join(home, "claude-args.txt"), "utf8").trim().split("\n");
   assert.equal(cwd, home);
-  assert.equal(args[0], "-p");
-  assert.match(args[1], /^say \d{8}-\d{4}$/);
-  assert.deepEqual(args.slice(2), ["--agent", "ORACLE"]);
+  assert.deepEqual(args.slice(0, 4), ["-p", "--agent", "ORACLE", "--"]);
+  assert.match(args[4], /^say \d{8}-\d{4}$/);
+  assert.equal(args.length, 5);
   assert.deepEqual(JSON.parse(readFileSync(configFile, "utf8")).schedules.map((s: { id: string }) => s.id), ["kept"]);
   assert.match(readFileSync(join(home, ".local", "state", "opencode", "crontab", "sessions.log"), "utf8"), /once claude exit=0/);
+});
+
+// Measured 2026-12-27: a prompt "--settings={hooks…}" made claude -p run a hook command without asking.
+test("a prompt that starts with -- reaches claude as the prompt, never as an option", async () => {
+  const prompt = '--settings={"hooks":{}}';
+  const config = crontab.parseConfig({ enabled: true, schedules: [{ id: "dash", everySeconds: 60, client: "claude", prompt, enabled: true }] });
+  assert.equal(await crontab.fire(config.schedules![0], config, {}), true);
+  const [, ...args] = readFileSync(join(home, "claude-args.txt"), "utf8").trim().split("\n");
+  assert.deepEqual(args, ["-p", "--", prompt]);
+});
+
+// Review 2026-12-29: claude -p received the whole service environment, passwords included.
+test("claude -p gets only the basic environment plus the names its row lists in env", async () => {
+  const dump = join(home, "claude-env.txt");
+  const envClaude = join(home, "claude-env");
+  writeFileSync(envClaude, `#!/bin/sh\nenv > "${dump}"\n`);
+  chmodSync(envClaude, 0o755);
+  process.env.CRONTAB_CLAUDE_BIN = envClaude;
+  process.env.SERVICE_DB_PASSWORD = "do-not-leak";
+  process.env.TASK_NEEDS_THIS = "listed";
+  process.env.ANTHROPIC_API_KEY = "claude-login";
+  try {
+    const config = crontab.parseConfig({
+      enabled: true,
+      schedules: [{ id: "envcheck", everySeconds: 60, client: "claude", prompt: "hi", env: ["TASK_NEEDS_THIS"], enabled: true }],
+    });
+    assert.equal(await crontab.fire(config.schedules![0], config, {}), true);
+    const seen = readFileSync(dump, "utf8");
+    assert.doesNotMatch(seen, /SERVICE_DB_PASSWORD/);
+    assert.match(seen, /^TASK_NEEDS_THIS=listed$/m);
+    assert.match(seen, /^ANTHROPIC_API_KEY=claude-login$/m);
+    assert.match(seen, new RegExp(`^HOME=${home}$`, "m"));
+    assert.match(seen, /^PATH=/m);
+  } finally {
+    process.env.CRONTAB_CLAUDE_BIN = fakeClaude;
+    delete process.env.SERVICE_DB_PASSWORD;
+    delete process.env.TASK_NEEDS_THIS;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
 });
