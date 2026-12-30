@@ -8,6 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createConfiguredEmbedder, type Embedder } from "../core-brain/engine/embedder.ts";
 import { coreBrainConfig, labsEnabled } from "../core-brain/labs.mts";
 import { appendRow, INDEX_FILE, PASSIVE_LOG } from "./skill-gateway.mts";
+import { visibleTo } from "./tools.mts";
 
 /**
  * The floor a skill must reach to be suggested: `passiveSkillMinSimilarity` in the core-brain config,
@@ -84,10 +85,16 @@ function summary(description: string): string {
 /**
  * The three skills closest to the message, best first, each marked `suggested` when it reaches the
  * floor. The ones below it are kept for the log: they are what tells whether the floor is right.
+ * `visible` drops the skills the caller may not load before ranking, as `skills_search` does.
  */
-export async function suggestSkills(text: string, model: Embedder = activeEmbedder()): Promise<Suggestion[] | null> {
-  const vectors = skillVectors(model);
-  if (vectors === null) return null;
+export async function suggestSkills(
+  text: string,
+  model: Embedder = activeEmbedder(),
+  visible: (id: string) => boolean = () => true,
+): Promise<Suggestion[] | null> {
+  const all = skillVectors(model);
+  if (all === null) return null;
+  const vectors = all.filter((skill) => visible(skill.id));
   if (vectors.length === 0) return [];
   const query = await model.embed(text);
   const floor = minSimilarity();
@@ -111,14 +118,14 @@ export function composeSuggestion(candidates: Suggestion[]): string {
   ].join("\n");
 }
 
-export interface PassiveRequest { text: string; client: string; session?: string }
+export interface PassiveRequest { text: string; client: string; session?: string; visible?: (id: string) => boolean }
 
 /** The suggestion block for one USER message; "" when nothing fits. The whole message and the three closest skills are logged either way. */
 export async function passiveSuggestion(request: PassiveRequest, model?: Embedder): Promise<string> {
   const text = request.text.trim();
   if (!text || !labsEnabled()) return "";
   try {
-    const suggestions = await suggestSkills(text, model);
+    const suggestions = await suggestSkills(text, model, request.visible);
     appendRow(PASSIVE_LOG, {
       client: request.client,
       ...(request.session ? { session: request.session } : {}),
@@ -134,10 +141,13 @@ export async function passiveSuggestion(request: PassiveRequest, model?: Embedde
   }
 }
 
-/** Adds the suggestion to a Claude Code / Codex UserPromptSubmit answer. Other events pass unchanged. */
+/**
+ * Adds the suggestion to a Claude Code / Codex UserPromptSubmit answer. Other events pass unchanged.
+ * The MCP `skills_search` serves these clients as a caller without a name, so the suggestion sees the same skills.
+ */
 export async function withSkillSuggestion(input: any, client: string, answer: any): Promise<any> {
   if (input?.hook_event_name !== "UserPromptSubmit" || typeof input?.prompt !== "string") return answer;
-  const block = await passiveSuggestion({ text: input.prompt, client, session: input.session_id });
+  const block = await passiveSuggestion({ text: input.prompt, client, session: input.session_id, visible: visibleTo("") });
   if (!block) return answer;
   const current = answer?.hookSpecificOutput?.additionalContext;
   const additionalContext = typeof current === "string" && current ? `${current}\n\n${block}` : block;

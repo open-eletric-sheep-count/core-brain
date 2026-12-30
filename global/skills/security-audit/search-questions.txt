@@ -1,0 +1,5 @@
+Do a security audit of this codebase
+Review this API for vulnerabilities
+Is this authentication code safe against injection?
+Run a pen test style review of our service and write a report
+Verificar se o projeto tem falhas de segurança

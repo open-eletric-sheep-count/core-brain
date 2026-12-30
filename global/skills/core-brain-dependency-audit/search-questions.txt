@@ -1,0 +1,5 @@
+npm publish refused: the locked list has no audit
+audit core-brain dependencies before a release
+the runtime lock changed since its audit
+check whether our code reaches a known vulnerability of a library
+Auditar as dependências do core-brain antes de publicar

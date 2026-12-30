@@ -335,6 +335,17 @@ async function isSubagentSession(ctx: ToolContextLike, session: string): Promise
   }
 }
 
+/** The agent a session runs as; "" when OpenCode does not say, which hides the skills kept for named agents. */
+async function sessionAgent(ctx: ToolContextLike, session: string): Promise<string> {
+  try {
+    const info = (await ctx.session?.get?.({ sessionID: session })) as { agent?: unknown; data?: { agent?: unknown } } | undefined;
+    const agent = info?.agent ?? info?.data?.agent;
+    return typeof agent === "string" ? agent : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Every message in OpenCode: the `prompt` hook logs it (always) and works out the passive
  * suggestion (Labs only); the `context` hook that follows puts the suggestion in the system parts,
@@ -350,8 +361,9 @@ async function registerMessageHooks(ctx: ToolContextLike): Promise<Array<() => u
     if (!session || typeof text !== "string") return;
     const subagent = await isSubagentSession(ctx, session);
     logMessage({ client: "opencode", session, ...(subagent ? { subagent: true } : {}) });
+    const visible = await visibleFor(ctx, { sessionID: session, agent: await sessionAgent(ctx, session) });
     const parts = [
-      await passiveSuggestion({ text, client: "opencode", session }),
+      await passiveSuggestion({ text, client: "opencode", session, visible }),
       onboardingNotice({ session, main: !subagent }),
       updateNotice({ session, main: !subagent }),
     ];

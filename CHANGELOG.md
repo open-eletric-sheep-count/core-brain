@@ -5,6 +5,33 @@ Newest on top.
 
 ## [Unreleased]
 
+- **The security-audit skill ships with core-brain, and gates the runtime lock (2026-12-30).** Cloudflare's
+  `security-audit-skill` (MIT; commit ff8913c of 2026-12-17, files unchanged, `LICENSE` is the upstream text)
+  now lives in `global/skills/security-audit`, with core-brain's `data/` instructions for the NVD feeds (the
+  feeds are never committed nor published: `.gitignore`, `data/nvd/.npmignore`). The new skill
+  `core-brain-dependency-audit` says how to use it before a release: only the skill's dependency check
+  (`deps/scan-deps.cjs --advisories`, no agents; the USER approves the request to OSV), and it stops when an advisory
+  of a production dependency at medium or above counts: the USER then calls `security-audit` directly for
+  a unit review that decides whether core-brain's code reaches it. `node scripts/runtime-audit.mjs record <deps.json |
+  final.json>` writes `runtime-lock/AUDIT.json` with the lock's sha256; `npm publish` (prepublishOnly,
+  `tests/runtime-lock.test.mjs`) refuses a lock with no audit, an audit of another lock, a check that
+  did not read the lock or left an advisory undecided, an incomplete audit, or a high or critical finding.
+- **The embedding runtime installs from a locked list (2026-12-30).** The installer ran
+  `npm install @huggingface/transformers@4.3.0`: the package itself was pinned, but its ~70 dependencies
+  were resolved fresh on every install, so a malicious new release of any of them reached every new
+  install. Now `global/opencode/plugins/core-brain/runtime-lock/` holds the exact list
+  (`package-lock.json`, every package with its registry address and sha512 hash) and the installer copies
+  it into the runtime folder and runs `npm ci`, which refuses a package whose hash does not match.
+  **Publishing changes:** after changing the transformers version in `plugins/core-brain/package.json`,
+  run `npm run lock:runtime`, commit the new list and audit it (skill `core-brain-dependency-audit`);
+  `prepublishOnly` runs `tests/runtime-lock.test.mjs`, which fails while the list and the pinned version
+  disagree or the list has no passing audit.
+- **The passive skill suggestion shows only the skills the caller may load (2026-12-29).** `skills_search`
+  hid the skills an agent's permissions deny or the gateway config keeps for other agents, but the Labs
+  passive suggestion ranked every skill, so it could hand an agent the name and description of a skill it
+  may not load. Now it filters with the same rule before ranking: in OpenCode the agent's and the
+  session's permissions plus the config's `agents` map; for Claude Code and Codex the rule the MCP
+  `skills_search` applies to them. Test: `skill-gateway/test/passive-visible.selftest.mts`.
 - **Scheduled `claude -p` runs no longer receive the service's secrets (2026-12-29).** The crontab
   started `claude -p` with the whole environment of the process that keeps the clock, so every scheduled
   Claude prompt got the service's passwords, tokens and SSH agent. Now it gets only the basics a session

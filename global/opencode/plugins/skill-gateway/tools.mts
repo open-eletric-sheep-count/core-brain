@@ -88,6 +88,12 @@ function allowed(id: string, agent: string, rules: Config): boolean {
   return agents.some((name) => String(name).toUpperCase() === agent.toUpperCase());
 }
 
+/** What this caller may see, read from the config now: the same rule `skills_search` applies. */
+export function visibleTo(agent: string): (id: string) => boolean {
+  const rules = config();
+  return (id) => allowed(id, agent, rules);
+}
+
 let building: Promise<void> | null = null;
 
 /** Rebuilds an old or missing index; a failure keeps the one that exists. Calls in parallel share one build. */
