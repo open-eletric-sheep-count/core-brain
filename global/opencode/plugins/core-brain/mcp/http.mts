@@ -26,6 +26,7 @@ import { callCrontabTool, crontabTools } from "./crontab-tools.mts";
 import { warmPassiveSearch, withSkillSuggestion } from "../../skill-gateway/passive.mts";
 import { onboardingNotice } from "../../skill-gateway/skill-onboarding.mts";
 import { startUpdateCheck, updateNotice } from "../update-check.mts";
+import { type Client, keyChangeNotice } from "../key-change.mts";
 import { trainNewQuestions } from "../../skill-gateway/skill-vectors.mts";
 import { carriesToken, RESET_HINT } from "../service-token.mts";
 import { recordEngineHome } from "../engine-home.ts";
@@ -33,11 +34,11 @@ import { recordEngineHome } from "../engine-home.ts";
 /** How often the service looks for new search-questions.txt files to train on. */
 const TRAIN_EVERY_MS = 30_000;
 
-/** Adds the skill-onboarding and update notices to a main session's message; a Claude subagent's input has an agent_id. */
-function withOnboarding(input: any, answer: any): any {
+/** Adds the skill-onboarding, update and key-change notices to a main session's message; a Claude subagent's input has an agent_id. */
+function withOnboarding(input: any, answer: any, client: Client): any {
   if (input?.hook_event_name !== "UserPromptSubmit") return answer;
   const who = { session: String(input?.session_id ?? ""), main: !input?.agent_id };
-  const notice = [onboardingNotice(who), updateNotice(who)].filter(Boolean).join("\n\n");
+  const notice = [onboardingNotice(who), updateNotice(who), keyChangeNotice({ ...who, client })].filter(Boolean).join("\n\n");
   if (!notice) return answer;
   const current = answer?.hookSpecificOutput?.additionalContext;
   const additionalContext = typeof current === "string" && current ? `${current}\n\n${notice}` : notice;
@@ -131,13 +132,13 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   // /hook/claude/memory: the memory's hooks for Claude Code (claude-memory.mts).
   if (request.url === "/hook/claude/memory") {
     logHookMessage(message, "claude");
-    return reply(response, 200, withOnboarding(message, await withSkillSuggestion(message, "claude", await onClaudeMemoryHook(message))));
+    return reply(response, 200, withOnboarding(message, await withSkillSuggestion(message, "claude", await onClaudeMemoryHook(message)), "claude"));
   }
   // /hook/claude/changelog: what changed in the tools, for Claude Code (claude-changelog.mts).
   if (request.url === "/hook/claude/changelog") return reply(response, 200, await onClaudeChangelogHook(message));
   if (request.url === "/hook/codex/memory") {
     logHookMessage(message, "codex");
-    return reply(response, 200, withOnboarding(message, await withSkillSuggestion(message, "codex", await onCodexMemoryHook(message))));
+    return reply(response, 200, withOnboarding(message, await withSkillSuggestion(message, "codex", await onCodexMemoryHook(message)), "codex"));
   }
   if (typeof message?.method !== "string") {
     return reply(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });

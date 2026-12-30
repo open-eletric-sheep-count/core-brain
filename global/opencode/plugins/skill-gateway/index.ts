@@ -16,6 +16,7 @@ import { searchSkills } from "./skill-vectors.mts";
 import { passiveSuggestion, SUGGESTION_MARKER, warmPassiveSearch } from "./passive.mts";
 import { NOTICE_MARKER, onboardingNotice } from "./skill-onboarding.mts";
 import { UPDATE_MARKER, updateNotice } from "../core-brain/update-check.mts";
+import { KEY_CHANGE_MARKER, keyChangeNotice } from "../core-brain/key-change.mts";
 
 const VERSION = "1.1.0";
 
@@ -366,6 +367,7 @@ async function registerMessageHooks(ctx: ToolContextLike): Promise<Array<() => u
       await passiveSuggestion({ text, client: "opencode", session, visible }),
       onboardingNotice({ session, main: !subagent }),
       updateNotice({ session, main: !subagent }),
+      keyChangeNotice({ session, main: !subagent, client: "opencode" }),
     ];
     pending.set(session, parts.filter(Boolean).join("\n\n"));
   };
@@ -375,7 +377,7 @@ async function registerMessageHooks(ctx: ToolContextLike): Promise<Array<() => u
     if (!session || !Array.isArray(system) || !pending.has(session)) return;
     const block = pending.get(session) ?? "";
     pending.delete(session);
-    for (const marker of [SUGGESTION_MARKER, NOTICE_MARKER, UPDATE_MARKER]) {
+    for (const marker of [SUGGESTION_MARKER, NOTICE_MARKER, UPDATE_MARKER, KEY_CHANGE_MARKER]) {
       const at = system.findIndex((part) => String((part as { text?: unknown })?.text ?? "").startsWith(marker));
       if (at !== -1) system.splice(at, 1);
     }

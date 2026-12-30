@@ -11,7 +11,7 @@ import { opencode } from "./hosts/opencode.mjs";
 import { mergedPolicy } from "./policy.mjs";
 import { installRuntime } from "./runtime.mjs";
 import { installService, removeService } from "./service.mjs";
-import { ensureToken, tokenFile, wantsNewToken } from "./service-token.mjs";
+import { ensureToken, tokenFile } from "./service-token.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOSTS = { opencode, codex, claude };
@@ -33,7 +33,7 @@ Options:
   --main CLIENT      the main client, where the dreams run (default: the first chosen)
   --yes              no questions: take the options and the defaults
   --dry-run          show what would change; write nothing
-  --new-token        make a new service key (install asks on a terminal when one exists)
+  --new-token        make a new service key (install never asks: it keeps the key it finds)
   --memory-home DIR  where the memories live (default ~/.config/core-brain)
   --agent NAME       OpenCode identity with automatic memory; repeatable (default ORACLE)
   --port N           port of the core-brain service (default ${DEFAULT_PORT})
@@ -128,6 +128,20 @@ async function choose(opts, previous) {
   return { clients, main };
 }
 
+/** Removes each leftover, then every folder it leaves empty, never going above its root. */
+function removeLeftovers(files, roots) {
+  const resolvedRoots = roots.map((root) => path.resolve(root));
+  for (const file of files) {
+    rmSync(file, { force: true });
+    let folder = path.dirname(file);
+    while (!resolvedRoots.includes(folder) && resolvedRoots.some((root) => folder.startsWith(root + path.sep))
+      && existsSync(folder) && readdirSync(folder).length === 0) {
+      rmdirSync(folder);
+      folder = path.dirname(folder);
+    }
+  }
+}
+
 async function install(opts, home, useEnvironment, previous) {
   const paths = resolvePaths(home, opts["memory-home"] ?? previous?.paths?.memoryHome, useEnvironment);
   const { clients, main } = await choose(opts, previous ?? readManifest(paths));
@@ -136,8 +150,7 @@ async function install(opts, home, useEnvironment, previous) {
   const useClaudeCli = useEnvironment && onPath("claude");
   const plan = new Plan();
   const keyFile = tokenFile(paths.memoryHome);
-  const renew = await wantsNewToken(keyFile, { renew: opts["new-token"], yes: opts.yes });
-  const { token, status: tokenStatus } = ensureToken(keyFile, { renew, dryRun });
+  const { token, status: tokenStatus } = ensureToken(keyFile, { renew: Boolean(opts["new-token"]), dryRun });
   const context = { plan, repo: REPO, paths, node: process.execPath, port, useClaudeCli, token, tokenFile: keyFile };
 
   for (const client of clients) HOSTS[client].plan(context);
@@ -154,15 +167,21 @@ async function install(opts, home, useEnvironment, previous) {
   if (clients.includes("claude") && !useClaudeCli) claude.register(context);
 
   const pending = plan.pending();
+  const previousCreated = previous?.created ?? readManifest(paths)?.created ?? [];
+  const pruneRoots = [paths.skills, pluginsDir];
+  const leftovers = plan.leftovers(previousCreated, pruneRoots);
   const report = [`clients: ${clients.join(", ")} · main: ${main}`, `service key: ${tokenStatus} (${keyFile})`, `files to write: ${pending.size}`];
+  if (leftovers.length) report.push(`files no longer shipped, ${dryRun ? "to remove" : "removed"}: ${leftovers.length}`);
   if (dryRun) {
-    for (const file of pending.keys()) report.push(`  ${file}`);
+    for (const file of [...pending.keys(), ...leftovers]) report.push(`  ${file}`);
   } else {
     const { created } = plan.apply();
-    const previousCreated = previous?.created ?? readManifest(paths)?.created ?? [];
+    removeLeftovers(leftovers, pruneRoots);
+    const removed = new Set(leftovers);
     atomicWrite(manifestFile(paths), encodeJson({
       version: JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8")).version,
-      clients, main, port, paths, created: [...new Set([...previousCreated, ...created])],
+      clients, main, port, paths,
+      created: [...new Set([...previousCreated.map((file) => path.resolve(file)), ...created])].filter((file) => !removed.has(file)),
     }), 0o600);
     if (clients.includes("claude") && useClaudeCli) report.push(`claude mcp: ${claude.register(context)}`);
   }
@@ -170,6 +189,7 @@ async function install(opts, home, useEnvironment, previous) {
   if (needsService && !opts["no-service"]) {
     report.push(`service: ${installService({ platform: process.platform, home, node: process.execPath, pluginsDir, port, logDir: paths.memoryHome, dryRun }).status}`);
   }
+  for (const note of plan.notes) report.push(`to do by hand: ${note}`);
   report.push(dryRun ? "dry run: nothing was written" : `done. Restart ${clients.map((client) => HOSTS[client].label).join(", ")}, then run: npx @oesc/core-brain doctor`);
   console.log(report.join("\n"));
 }

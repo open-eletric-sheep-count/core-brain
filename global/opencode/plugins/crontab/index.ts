@@ -31,7 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { matchedBetween, parseCron } from "./cron.mts";
-import { listenerIsOurs } from "./listener-owner.mts";
+import { listenerOwner } from "./listener-owner.mts";
 
 /** The plugin's own folder: the default place a `script` schedule runs in. */
 const PLUGIN_DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -502,10 +502,13 @@ function writeJson(file: string, value: unknown): void {
   fs.renameSync(temporary, file);
 }
 
-function serviceCredentials(): { url: string; auth: string } | null {
+/** "stopped" when nobody listens at the address: the password is not sent, and the reason is told right. */
+function serviceCredentials(): { url: string; auth: string } | "stopped" | null {
   const service = readJson(SERVICE_FILE) as { url?: string; password?: string } | null;
   if (!service?.url || !service.password) return null;
-  if (!listenerIsOurs(service.url)) {
+  const owner = listenerOwner(service.url);
+  if (owner === "none") return "stopped";
+  if (owner === "other") {
     console.warn(`${LOG} ${service.url} is not an OpenCode of this user: its password is not sent`);
     return null;
   }
@@ -629,7 +632,7 @@ async function sessionDigest(url: string, auth: string, sessionID: string): Prom
  */
 export async function reapFinished(config: CrontabConfig, now: number): Promise<number> {
   const credentials = serviceCredentials();
-  if (!credentials) return 0;
+  if (!credentials || credentials === "stopped") return 0;
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
   const sessions = await listSessions(credentials.url, credentials.auth);
   if (sessions === null) return 0;
@@ -661,8 +664,10 @@ export async function fire(schedule: Schedule, config: CrontabConfig, state: Rec
     console.log(`${LOG} ${schedule.id}: skipped — ${reason}, no session created`);
     return false;
   };
-  const credentials = serviceCredentials();
+  const found = serviceCredentials();
+  const credentials = found !== "stopped" ? found : null;
   const forClaude = (schedule.client ?? defaultClientOf()) === "claude";
+  if (found === "stopped" && !forClaude) return skip("OpenCode is not running");
   if (!credentials && !forClaude) return skip("OpenCode has no service address");
   const date = new Date(now);
   const timestamp = formatTimestamp(date);
@@ -830,7 +835,9 @@ async function runScript(schedule: Schedule, state: Record<string, string>): Pro
       });
     });
     const took = ((Date.now() - startedAt) / 1000).toFixed(1);
-    state[schedule.id] = new Date().toISOString();
+    // The interval counts from the start: counted from the end, a 1 s script set to 30 s ran every 60 s
+    // (measured 2026-12-30), because the next tick found 29 s and waited one more tick.
+    state[schedule.id] = new Date(startedAt).toISOString();
     writeJson(STATE_FILE, state);
     if (result.timedOut) {
       console.warn(`${LOG} ${schedule.id}: script killed after ${took}s (timeout ${schedule.timeoutSeconds ?? 60}s)`);
@@ -860,7 +867,7 @@ export async function sweep(config: CrontabConfig, now: number): Promise<number>
   const days = config.sessionRetentionDays ?? 0;
   if (!(days > 0)) return 0;
   const credentials = serviceCredentials();
-  if (!credentials) return 0;
+  if (!credentials || credentials === "stopped") return 0;
   const prefixes = config.schedulerPrefixes ?? DEFAULT_PREFIXES;
   const sessions = await listSessions(credentials.url, credentials.auth);
   if (sessions === null) return 0;

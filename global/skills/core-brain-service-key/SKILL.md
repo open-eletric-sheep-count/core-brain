@@ -1,6 +1,6 @@
 ---
 name: core-brain-service-key
-description: "Explains the Core Brain service key to the USER: what the key is, why it exists, why a session opened before the key changed is refused until it restarts, and, only when the key leaked or is gone, the two ways to make a new one (reinstall or reset-token). Use when a core-brain call is refused with 403 or a message naming reset-token, when the core-brain MCP server fails to connect, when memory stops answering, or when the USER asks to change, recover, or reset the Core Brain key or password."
+description: "Explains the Core Brain service key to the USER: what the key is, why it exists, why a session opened before the key changed is refused until it restarts, and, only when the key leaked or is gone, the one way to make a new one (reset-token; installing never asks about the key). Use when a core-brain call is refused with 403 or a message naming reset-token, when the core-brain MCP server fails to connect, when memory stops answering, or when the USER asks to change, recover, or reset the Core Brain key or password."
 ---
 
 # The Core Brain service key
@@ -46,17 +46,16 @@ You cannot restart your own session: ask the USER, and go on without Core Brain 
 
 Say it in the USER's language, in plain words. Do not show the key, and never put it in chat, logs, or
 files. Offer a new key only if the key file was deleted or edited by hand, the USER believes someone else
-read it, or a restarted session is still refused. Then offer the two ways to make one:
+read it, or a restarted session is still refused. Then offer the way to make one:
 
-1. **Reinstall Core Brain.** On a terminal, the installer says it found the installed key and asks
-   «Make a new key? [y/N]»; the USER answers `y` (Enter keeps the key).
-2. **One command:** `npx @oesc/core-brain reset-token`. It makes a new key and gives it to every client at
-   once, without asking.
+**One command:** `cd ~ && npx @oesc/core-brain reset-token`. It makes a new key and gives it to every client
+at once, without asking. Installing or updating never makes a new key: they keep the key they find.
 
 After either one:
 
 - **Restart the open agent sessions** (Claude Code, Codex, OpenCode). A session opened before the change
-  still holds the old key in its hooks.
+  still holds the old key in its hooks; Core Brain tells each of them once, with a `[core-brain:key-change]`
+  line, which restart its client needs.
 - **Nothing is lost.** Memories, schedules and skills stay as they are; the key only controls who may talk
   to the service.
 - To check, run `npx @oesc/core-brain doctor`: `service key accepted` should read `ok`.

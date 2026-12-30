@@ -1,7 +1,35 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { hostFiles } from "../agents.mjs";
-import { encodeJson, readJsonObject } from "../files.mjs";
+import { encodeJson, readClientJson, readJsonObject, sameJson } from "../files.mjs";
+import { mergeConfig } from "../config-merge.mjs";
+
+/**
+ * The CLI's own file is the USER's: only core-brain's server entry is added, in its place. Inside it,
+ * what is missing comes in and the program's path and memory folder are always corrected.
+ */
+function joinServerEntry({ plan, paths, node }) {
+  const configFile = path.join(paths.opencode, "opencode.json");
+  const wanted = {
+    type: "local",
+    command: [node, path.join(paths.opencode, "plugins", "core-brain", "mcp", "server.js")],
+    environment: { CORE_BRAIN_HOME: paths.memoryHome },
+  };
+  const { value: before, problem } = readClientJson(configFile);
+  if (problem) {
+    const why = problem === "comments" ? "has comments, which a rewrite would lose" : "is not valid JSON";
+    plan.note(`${configFile} ${why}: left as it is. Add this under mcp.servers by hand: "core-brain": ${JSON.stringify(wanted)}`);
+    return;
+  }
+  const config = structuredClone(before);
+  config.mcp ??= {};
+  config.mcp.servers ??= {};
+  const entry = mergeConfig(config.mcp.servers["core-brain"] ?? {}, wanted);
+  entry.command = wanted.command;
+  entry.environment = { ...entry.environment, CORE_BRAIN_HOME: wanted.environment.CORE_BRAIN_HOME };
+  config.mcp.servers["core-brain"] = entry;
+  if (!existsSync(configFile) || !sameJson(config, before)) plan.write(configFile, encodeJson(config));
+}
 
 export const opencode = {
   id: "opencode",
@@ -15,17 +43,7 @@ export const opencode = {
       const file = path.resolve(paths.opencode, relative);
       if (!plan.changes.has(file)) plan.write(file, content);
     }
-    // The CLI's own file: only the core-brain server entry is merged in.
-    const configFile = path.join(paths.opencode, "opencode.json");
-    const config = readJsonObject(configFile);
-    config.mcp ??= {};
-    config.mcp.servers ??= {};
-    config.mcp.servers["core-brain"] = {
-      type: "local",
-      command: [context.node, path.join(paths.opencode, "plugins", "core-brain", "mcp", "server.js")],
-      environment: { CORE_BRAIN_HOME: paths.memoryHome },
-    };
-    plan.write(configFile, encodeJson(config));
+    joinServerEntry(context);
   },
 
   pluginsDir(paths) {

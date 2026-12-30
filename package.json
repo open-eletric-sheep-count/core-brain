@@ -1,6 +1,6 @@
 {
   "name": "@oesc/core-brain",
-  "version": "1.3.17",
+  "version": "1.3.18",
   "description": "Memory, agents, skills and plugins for OpenCode, Codex and Claude Code: one installer for Linux, macOS and Windows.",
   "type": "module",
   "bin": {

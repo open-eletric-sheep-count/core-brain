@@ -28,7 +28,12 @@ export function listenerUid(tables: string[], port: number): number | null {
  * (not Linux), the answer is true: the check exists only where it can be made.
  */
 export function listenerIsOurs(url: string): boolean {
-  if (typeof process.getuid !== "function") return true;
+  return listenerOwner(url) === "ours";
+}
+
+/** Who listens at `url`: this user, another user, or nobody (the program is not running). */
+export function listenerOwner(url: string): "ours" | "other" | "none" {
+  if (typeof process.getuid !== "function") return "ours";
   const tables = TCP_TABLES.flatMap((file) => {
     try {
       return [fs.readFileSync(file, "utf8")];
@@ -36,7 +41,8 @@ export function listenerIsOurs(url: string): boolean {
       return [];
     }
   });
-  if (tables.length === 0) return true;
-  const port = Number(new URL(url).port || 80);
-  return listenerUid(tables, port) === process.getuid();
+  if (tables.length === 0) return "ours";
+  const uid = listenerUid(tables, Number(new URL(url).port || 80));
+  if (uid === null) return "none";
+  return uid === process.getuid() ? "ours" : "other";
 }

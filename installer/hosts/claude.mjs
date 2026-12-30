@@ -2,10 +2,15 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { hostFiles } from "../agents.mjs";
-import { encodeJson, quotedPath, readJsonObject } from "../files.mjs";
+import { mergeConfig } from "../config-merge.mjs";
+import { encodeJson, quotedPath, readJsonObject, sameJson } from "../files.mjs";
 
 const OUR_HOOK_URL = /^http:\/\/127\.0\.0\.1:\d+\/hook\/claude(\/memory|\/changelog)?$/;
 const OUR_INJECT = /core-brain[\\/]context-inject\.mts/;
+
+/** The program's path, the port and the key: corrected even inside an entry the user kept. */
+const ALWAYS_CORRECTED = ["type", "url", "headers", "command"];
+const pick = (object, keys) => Object.fromEntries(keys.filter((key) => key in object).map((key) => [key, object[key]]));
 
 function ours(hook) {
   return OUR_HOOK_URL.test(hook.url ?? "") || OUR_INJECT.test(hook.command ?? "");
@@ -23,7 +28,18 @@ export function mergeClaudeHooks(settings, { port, injectCommand, token }) {
   const headers = { Authorization: `Bearer ${token}` };
   const add = (event, matcher, hook, which) => {
     settings.hooks ??= {};
-    settings.hooks[event] = [...withoutOurs(settings.hooks[event], which), { ...(matcher ? { matcher } : {}), hooks: [hook] }];
+    const groups = settings.hooks[event] ?? [];
+    const at = groups.findIndex((group) => (group.matcher ?? null) === matcher && (group.hooks ?? []).some(which));
+    if (at < 0) {
+      settings.hooks[event] = [...withoutOurs(groups, which), { ...(matcher ? { matcher } : {}), hooks: [hook] }];
+      return;
+    }
+    const kept = groups.map((group, index) => (index === at ? group : { ...group, hooks: (group.hooks ?? []).filter((one) => !which(one)) }));
+    const group = kept[at];
+    const old = group.hooks.find(which);
+    const updated = { ...mergeConfig(old, hook), ...pick(hook, ALWAYS_CORRECTED) };
+    kept[at] = { ...group, hooks: group.hooks.filter((one) => one === old || !which(one)).map((one) => (one === old ? updated : one)) };
+    settings.hooks[event] = kept.filter((one) => one.hooks.length > 0);
   };
   const exactly = (pattern) => (hook) => pattern.test(hook.url ?? "");
   add("PostToolUse", null, { type: "http", url: base, headers, timeout: 5 }, exactly(/^http:\/\/127\.0\.0\.1:\d+\/hook\/claude$/));
@@ -65,8 +81,9 @@ export const claude = {
     plan.write(path.join(paths.claude, "hooks", "core-brain", "core-brain-headers.mjs"), readFileSync(path.join(source, "hooks", "core-brain-headers.mjs")));
     plan.writeIfMissing(path.join(paths.claude, "context-inject.json"), readFileSync(path.join(source, "context-inject.json")));
     const settingsFile = path.join(paths.claude, "settings.json");
-    const settings = mergeClaudeHooks(readJsonObject(settingsFile), { port, injectCommand: `node ${quotedPath(inject)}`, token });
-    plan.writeSecret(settingsFile, encodeJson(settings));
+    const before = readJsonObject(settingsFile);
+    const settings = mergeClaudeHooks(structuredClone(before), { port, injectCommand: `node ${quotedPath(inject)}`, token });
+    if (!existsSync(settingsFile) || !sameJson(settings, before)) plan.writeSecret(settingsFile, encodeJson(settings));
   },
 
   /** The MCP entry goes through the claude CLI when there is one: it owns ~/.claude.json while it runs. */

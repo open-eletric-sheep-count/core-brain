@@ -31,6 +31,7 @@ cpSync(join(PLUGINS, "core-brain", "mcp"), join(home, "plugins", "core-brain", "
 cpSync(join(PLUGINS, "core-brain", "engine"), join(home, "plugins", "core-brain", "engine"), { recursive: true });
 cpSync(join(PLUGINS, "core-brain", "labs.mts"), join(home, "plugins", "core-brain", "labs.mts"));
 cpSync(join(PLUGINS, "core-brain", "update-check.mts"), join(home, "plugins", "core-brain", "update-check.mts"));
+cpSync(join(PLUGINS, "core-brain", "key-change.mts"), join(home, "plugins", "core-brain", "key-change.mts"));
 cpSync(join(PLUGINS, "core-brain", "service-token.mts"), join(home, "plugins", "core-brain", "service-token.mts"));
 cpSync(join(PLUGINS, "core-brain", "engine-home.ts"), join(home, "plugins", "core-brain", "engine-home.ts"));
 writeFileSync(join(home, "plugins", "skill-gateway", "config.json"),

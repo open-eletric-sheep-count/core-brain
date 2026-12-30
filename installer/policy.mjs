@@ -1,5 +1,6 @@
 // The memory policy (<memory-home>/config.json): merged, never replaced.
 import path from "node:path";
+import { mergeConfig } from "./config-merge.mjs";
 import { readJsonObject } from "./files.mjs";
 
 function newIdentity(name) {
@@ -40,5 +41,5 @@ export function mergedPolicy({ policyFile, pluginsDir, clients, opencodeAgents, 
     else rows.push(newIdentity(name));
   }
   if (mainClient) policy.defaultClient = mainClient;
-  return policy;
+  return mergeConfig(policy, template);
 }

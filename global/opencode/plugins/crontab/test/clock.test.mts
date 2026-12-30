@@ -30,7 +30,12 @@ const openCode = createServer((request, response) => {
 await new Promise<void>((ready) => openCode.listen(0, "127.0.0.1", ready));
 
 for (const name of ["crontab", "skill-gateway", "skill-usage"]) cpSync(join(PLUGINS, name), join(home, "plugins", name), { recursive: true });
-cpSync(join(PLUGINS, "core-brain", "mcp"), join(home, "plugins", "core-brain", "mcp"), { recursive: true });
+// The whole plugin, not only mcp/: skill-usage imports core-brain/labs.mts (missing it, the service died
+// at start and the first two checks failed, found 2026-12-30). Its tests are not needed.
+cpSync(join(PLUGINS, "core-brain"), join(home, "plugins", "core-brain"), {
+  recursive: true,
+  filter: (source) => !source.startsWith(join(PLUGINS, "core-brain", "test")),
+});
 mkdirSync(dirname(claude), { recursive: true });
 mkdirSync(state, { recursive: true });
 writeFileSync(join(state, "service.json"), JSON.stringify({ url: `http://127.0.0.1:${(openCode.address() as AddressInfo).port}`, password: "x" }));
@@ -52,8 +57,11 @@ const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: "", CORE_BRAIN_MCP_
 delete (env as Record<string, unknown>).CLAUDE_CONFIG_DIR;
 delete (env as Record<string, unknown>).OPENCODE_SERVICE_FILE;
 let output = "";
+// A child stopped by a signal dies before Node writes its coverage (NODE_V8_COVERAGE): it leaves through
+// process.exit instead, so a measured run counts the plugin these children run (measured 2026-12-30).
+const EXIT_ON_TERM = 'data:text/javascript,process.on("SIGTERM",()=>process.exit(143))';
 const start = (args: string[]): ChildProcess => {
-  const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["--import", EXIT_ON_TERM, ...args], { env, stdio: ["ignore", "pipe", "inherit"] });
   child.stdout?.on("data", (chunk) => { output += chunk; });
   return child;
 };
@@ -61,7 +69,7 @@ const service = () => start([join(home, "plugins", "core-brain", "mcp", "http.mt
 const openCodeTimer = () => start(["-e",
   `import(${JSON.stringify(join(home, "plugins", "crontab", "index.ts"))}).then((m) => m.default.setup()); setInterval(() => {}, 1000)`]);
 const wait = (seconds: number) => new Promise((done) => setTimeout(done, seconds * 1000));
-const stop = (child: ChildProcess) => new Promise((done) => { child.once("exit", done); child.kill("SIGKILL"); });
+const stop = (child: ChildProcess) => new Promise((done) => { child.once("exit", done); child.kill("SIGTERM"); });
 
 const running: ChildProcess[] = [];
 try {
@@ -98,7 +106,7 @@ try {
   const tried = JSON.parse(readFileSync(join(state, "crontab", "state.json"), "utf8")).dream;
   check(Boolean(tried) && /skipped — OpenCode is not running/.test(output), "OpenCode closed: one line, and it is tried again on the next interval");
 } finally {
-  for (const child of running) child.kill("SIGKILL");
+  await Promise.all(running.filter((child) => child.exitCode === null && child.signalCode === null).map(stop));
   openCode.close();
   rmSync(home, { recursive: true, force: true });
 }

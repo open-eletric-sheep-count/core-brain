@@ -3,7 +3,51 @@
 All notable changes to this repository are documented here.
 Newest on top.
 
-## [Unreleased]
+## [1.3.18] — 2026-12-30
+
+- **The clients' own files are joined, never replaced (2026-12-30).** The USER asked that an install or
+  update never throws away what is already in a client's configuration, the first install included.
+  The installer reads each file from disk and adds only what is missing; everything else stays where it
+  was. In core-brain's own entries it adds only the missing keys and always corrects three things: the
+  program's path, the port and the key.
+  - Plugin `config.json` files are merged key by key (`installer/config-merge.mjs`, used by `copyTree`):
+    the user's values and lists win, new keys come in.
+  - A skill or plugin file the package no longer ships is removed on install and update (it used to stay
+    in the home forever): only files the install record (`install.json`) says core-brain created, under
+    the skills and plugins folders; a `config.json` and any file the user made stay. Folders left empty
+    go too, and the report counts what was removed (`Plan.leftovers`, `removeLeftovers`).
+  - crontab: a script job's interval now counts from the start of its run, not the end. Counted from the
+    end, a 1 s job set to `everySeconds: 30` ran every 60 s, and one set to 60 ran every 90 s (measured
+    2026-12-30), because the next 30 s tick found the interval one second short.
+  - crontab: with OpenCode closed, a job is skipped as "OpenCode is not running" again, not "has no
+    service address" (`listenerOwner` tells nobody listening from another user's listener; the password
+    still goes only to this user's). `test/clock.test.mts` copies the whole core-brain plugin, so its
+    service starts (it lacked `labs.mts` and two checks failed).
+  - The crontab clock test stops its child processes with SIGTERM and lets them leave through
+    `process.exit`, instead of SIGKILL: a killed process never writes its coverage, so the plugin those
+    children run was measured at 62% when its tests reach 78% (crapper, 2026-12-30).
+  - The memory policy (`~/.config/core-brain/config.json`) gains every key it lacks from the template
+    (`installer/policy.mjs`); the user's values and agent rows stay, and an unchanged policy is not rewritten.
+  - `opencode.json`: the `core-brain` server is corrected in its place. A file with comments, or one that
+    is not valid JSON, is never rewritten; the report says what to add by hand (`readClientJson`, `Plan.note`).
+  - `~/.claude/settings.json`: core-brain's hooks are updated where they are instead of moving to the end,
+    so other installers' hooks keep their order. The file is written only when its content changed,
+    not when only its formatting differs.
+  - `~/.codex/config.toml`: the `[mcp_servers.core-brain]` table stays in its place, with the user's own keys.
+  - Test: `tests/client-config.test.mjs` (10 cases: missing file, no `mcp`, agents kept, no agent section
+    added, old entry corrected in place, a second install writes nothing, comments, invalid JSON, Claude
+    hook order, Codex table).
+- **The service key is automatic: installing never asks about it, and a new key tells every open session
+  to restart (2026-12-30).** The user asked that nobody has to think about the key. `install` and
+  `update` keep the key they find, or make one when there is none; the question «Make a new key? [y/N]»
+  is gone (`installer/service-token.mjs`, `cli.mjs`, `claude-layer.mjs`), so a scripted install never
+  stops on it (measured 2026-12-29: the taulukko install waited 6 minutes on that question). A new key
+  comes only from `reset-token` (or `--new-token`). After it, every main session first seen before the
+  key changed gets one `[core-brain:key-change]` line with the restart its client needs — OpenCode:
+  restart OpenCode; Claude Code or Codex: restart that session (`plugins/core-brain/key-change.mts`, through
+  the Claude/Codex hooks and the OpenCode plugin). The key file's time is the moment of the change; a
+  session's first prompt seen by Core Brain stands for its start (`~/.config/core-brain/sessions-seen/`).
+  README and the `core-brain-service-key` skill say so. Test: `test/key-change.selftest.mts` (9 checks).
 
 - **The update command works from any folder: it starts with `cd ~` (2026-12-30).** Inside a folder whose
   `package.json` is core-brain's own (a checkout of this repository), `npx @oesc/core-brain …` answers

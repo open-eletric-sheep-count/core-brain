@@ -94,6 +94,30 @@ test("an update with nothing new writes nothing, and keeps the answers of the in
   }
 });
 
+test("an update joins a plugin config.json the user changed: the user's values and lists stay, new keys come in", () => {
+  const home = homeWithUserSettings();
+  try {
+    run(home, "install", "--yes", "--clients", "opencode", "--main", "opencode");
+    const file = path.join(home, ".config", "opencode", "plugins", "skill-gateway", "config.json");
+    const shipped = json(file);
+    const shippedKey = Object.keys(shipped).find((key) => key !== "sources");
+    const { [shippedKey]: _dropped, ...withoutKey } = shipped;
+    const mine = { ...withoutKey, sources: ["/my/skills"], mine: true };
+    writeFileSync(file, JSON.stringify(mine));
+
+    run(home, "update");
+    const joined = json(file);
+    assert.deepEqual(joined.sources, ["/my/skills"], "the user's list stays whole");
+    assert.equal(joined.mine, true, "a key only the user has stays");
+    assert.deepEqual(joined[shippedKey], shipped[shippedKey], "a shipped key the user lacked comes in");
+
+    const output = run(home, "update");
+    assert.match(output, /files to write: 0/, "a joined file with nothing new is not written again");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("reset-token makes a new key and gives it to every client; another install keeps it", () => {
   const home = homeWithUserSettings();
   try {

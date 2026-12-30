@@ -23,17 +23,35 @@ function hooksDisabled(toml) {
   return false;
 }
 
-/** Replaces only the core-brain tables; every other line stays as the user wrote it. */
+const MAIN_TABLE = /^\s*\[\s*mcp_servers\s*\.\s*("core-brain"|core-brain)\s*\]\s*$/;
+const CORRECTED_KEY = /^\s*(url|http_headers|enabled)\s*=/;
+
+/**
+ * Joins core-brain's server into the user's file: its table stays where it is, with the user's own keys;
+ * url, key and enabled are always corrected. Every other line stays as the user wrote it.
+ */
 export function mergeServer(toml, server) {
+  const ours = [`url = ${JSON.stringify(server.url)}`,
+    `http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${server.token}`)} }`, "enabled = true"];
   const kept = [];
-  let dropping = false;
+  let table = "other";
+  let placed = false;
   for (const line of toml.split("\n")) {
-    if (ANY_TABLE.test(line)) dropping = CORE_BRAIN_TABLE.test(line);
-    if (!dropping) kept.push(line);
+    if (ANY_TABLE.test(line)) {
+      table = MAIN_TABLE.test(line) && !placed ? "main" : CORE_BRAIN_TABLE.test(line) && !/core-brain\.|core-brain"\./.test(line) ? "dropped" : "other";
+      if (table === "main") {
+        kept.push(line, ...ours);
+        placed = true;
+        continue;
+      }
+    }
+    if (table === "dropped") continue;
+    if (table === "main" && CORRECTED_KEY.test(line)) continue;
+    kept.push(line);
   }
+  if (placed) return kept.join("\n");
   const head = kept.join("\n").trimEnd();
-  return `${head ? head + "\n\n" : ""}[mcp_servers.core-brain]\nurl = ${JSON.stringify(server.url)}\n`
-    + `http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${server.token}`)} }\nenabled = true\n`;
+  return `${head ? head + "\n\n" : ""}[mcp_servers.core-brain]\n${ours.join("\n")}\n`;
 }
 
 export function removeServer(toml) {
@@ -88,11 +106,7 @@ export const codex = {
     plan.write(memoryHook, readFileSync(path.join(source, "hooks", "core-brain-hook.mjs")));
 
     const injector = path.join(paths.codex, "adapters", "context-inject");
-    const injectorConfig = path.join(injector, "config.json");
-    const userInjectorConfig = existsSync(injectorConfig) ? readFileSync(injectorConfig) : null;
     plan.copyTree(path.join(source, "adapters", "context-inject"), injector);
-    // The user's file list survives an upgrade.
-    if (userInjectorConfig) plan.write(injectorConfig, userInjectorConfig);
 
     const hooksFile = path.join(paths.codex, "hooks.json");
     const hooks = readJsonObject(hooksFile);

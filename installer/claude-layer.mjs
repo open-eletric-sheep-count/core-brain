@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { encodeJson, Plan, readJsonObject } from "./files.mjs";
 import { claude, mergeClaudeHooks } from "./hosts/claude.mjs";
-import { ensureToken, tokenFile, wantsNewToken } from "./service-token.mjs";
+import { ensureToken, tokenFile } from "./service-token.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -19,8 +19,7 @@ const { values } = parseArgs({
 });
 const paths = { claude: path.resolve(values.claude), home: path.dirname(path.resolve(values.claude)), memoryHome: path.resolve(values["memory-home"]) };
 const keyFile = tokenFile(paths.memoryHome);
-const renew = await wantsNewToken(keyFile, { renew: values["new-token"], yes: false });
-const { token, status } = ensureToken(keyFile, { renew, dryRun: false });
+const { token, status } = ensureToken(keyFile, { renew: Boolean(values["new-token"]), dryRun: false });
 console.log(`    service key: ${status} (${keyFile})`);
 
 const plan = new Plan();
