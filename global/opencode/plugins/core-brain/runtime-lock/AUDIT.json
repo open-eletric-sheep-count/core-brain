@@ -1,0 +1,10 @@
+{
+  "lockSha256": "0c9b1e50ab5aec279bae4f1b126df32aae21142c2ac1e1ac291838ae5b1dd936",
+  "auditedAt": "2026-12-30T09:09:17.963Z",
+  "auditor": "security-audit skill, dependency check (deps/scan-deps.cjs)",
+  "status": "complete",
+  "gaps": [],
+  "advisories": 0,
+  "blocking": 0,
+  "titles": []
+}
