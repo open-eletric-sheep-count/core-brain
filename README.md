@@ -43,6 +43,9 @@ npx @oesc/core-brain update      # install again with the same answers
 npx @oesc/core-brain uninstall   # remove what it added; your memories stay
 ```
 
+Run them from any folder outside a copy of the core-brain repository, for example your home folder
+(`cd ~`). Inside one, npx finds core-brain's own `package.json` and answers `core-brain: not found`.
+
 No questions: `npx @oesc/core-brain install --yes --clients opencode,claude --main opencode`.
 `--dry-run` shows what would change. The older ways below still work.
 

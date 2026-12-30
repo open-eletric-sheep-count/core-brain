@@ -106,7 +106,8 @@ export function updateNotice(input: { session: string; main: boolean; installed?
     return [
       `${UPDATE_MARKER} Core Brain ${found.latest} is out; this machine has ${installed}.`,
       "Tell the USER, in their language, and ask whether they want you to install it now.",
-      `If they say yes, run \`npx -y @oesc/core-brain@${found.latest} update\` in a shell and tell them how it went.`,
+      `If they say yes, run \`cd ~ && npx -y @oesc/core-brain@${found.latest} update\` in a shell and tell them how it went.`,
+      "Keep the `cd ~`: inside a folder whose package.json is core-brain's, npx answers \"core-brain: not found\".",
       "If it fails for lack of permission, do not work around it: show the error and discuss the solution with the USER.",
     ].join("\n");
   } catch (error) {

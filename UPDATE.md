@@ -53,6 +53,7 @@ cat ~/.config/opencode/plugins/core-brain/VERSION   # 1.2.0 → you are done
 4. **Install the 1.2 code** (do not delete the data root first):
 
    ```bash
+   cd ~   # outside the repository: inside it, npx answers "core-brain: not found"
    npx @oesc/core-brain update --dry-run
    npx @oesc/core-brain update
    ```

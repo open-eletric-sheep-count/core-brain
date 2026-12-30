@@ -29,7 +29,7 @@ try {
   check("a subagent is never told", updateNotice({ session: "s1", main: false, installed: "1.3.7" }) === "");
   const first = updateNotice({ session: "s1", main: true, installed: "1.3.7" });
   check("a newer version is offered to a main session", first.startsWith(UPDATE_MARKER) && first.includes("1.4.0") && first.includes("1.3.7"));
-  check("the agent asks the USER before installing", first.includes("ask") && first.includes("npx -y @oesc/core-brain@1.4.0 update"));
+  check("the agent asks the USER before installing", first.includes("ask") && first.includes("cd ~ && npx -y @oesc/core-brain@1.4.0 update"));
   check("a permission failure is discussed with the USER", first.includes("permission"));
   check("the same session is told only once", updateNotice({ session: "s1", main: true, installed: "1.3.7" }) === "");
   check("another session is told too", updateNotice({ session: "s2", main: true, installed: "1.3.7" }).includes("1.4.0"));

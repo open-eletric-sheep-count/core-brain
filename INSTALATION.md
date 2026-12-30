@@ -4,7 +4,9 @@
 asks for the clients and the main one, installs, starts the service and ends with `doctor`. See
 [README.md](README.md#getting-started). This manual describes what it installs, where, and how to check it.
 
-Run these commands from the repository root.
+The `node installer/bin.mjs` commands run from the repository root. The `npx @oesc/core-brain` commands run
+from any folder outside the repository, for example `cd ~`: inside it, npx finds core-brain's own
+`package.json` and answers `core-brain: not found`.
 For guided installation, give an agent the prompt in [README.md](README.md#getting-started).
 
 ## 1. Choose the host

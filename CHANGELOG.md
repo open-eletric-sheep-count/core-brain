@@ -5,6 +5,16 @@ Newest on top.
 
 ## [Unreleased]
 
+- **The update command works from any folder: it starts with `cd ~` (2026-12-30).** Inside a folder whose
+  `package.json` is core-brain's own (a checkout of this repository), `npx @oesc/core-brain …` answers
+  `sh: 1: core-brain: not found`: npx takes the folder's package for the one asked and finds no command.
+  Measured with 1.3.16: `npx -y @oesc/core-brain@1.3.16 help` fails in the checkout and works in an empty
+  folder (`--package=… -- core-brain` fails the same way). The update notice now tells the agent to run
+  `cd ~ && npx -y @oesc/core-brain@<version> update`; README.md, INSTALATION.md and UPDATE.md say where the
+  `npx` commands run. Test: `core-brain/test/update-check.selftest.mts`.
+  Skipped check (Adelie): I gave the USER the update command without running it from the folder he works in,
+  so 1.3.16 went out with a notice that fails there.
+
 - **The security-audit skill ships with core-brain, and gates the runtime lock (2026-12-30).** Cloudflare's
   `security-audit-skill` (MIT; commit ff8913c of 2026-12-17, files unchanged, `LICENSE` is the upstream text)
   now lives in `global/skills/security-audit`, with core-brain's `data/` instructions for the NVD feeds (the
