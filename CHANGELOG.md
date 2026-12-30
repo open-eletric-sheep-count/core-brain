@@ -12,6 +12,8 @@ Newest on top.
   folder (`--package=… -- core-brain` fails the same way). The update notice now tells the agent to run
   `cd ~ && npx -y @oesc/core-brain@<version> update`; README.md, INSTALATION.md and UPDATE.md say where the
   `npx` commands run. Test: `core-brain/test/update-check.selftest.mts`.
+  When the agent's permissions block the command, or it fails for lack of permission, the notice tells the
+  agent to show the error and hand the USER that exact line to paste in their own terminal.
   Skipped check (Adelie): I gave the USER the update command without running it from the folder he works in,
   so 1.3.16 went out with a notice that fails there.
 
