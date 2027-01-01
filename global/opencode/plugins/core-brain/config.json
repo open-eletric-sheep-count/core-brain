@@ -3,7 +3,6 @@
   "memoryMaxChars": 650,
   "memoryHalfLifeDays": 30,
   "memoryMaxIdleDays": 180,
-  "compactionLearnings": false,
   "promptLearnings": false,
   "labs": false,
   "dreams": false,

@@ -104,7 +104,7 @@ const KEPT = {
     "cosine to this text is at/above the match threshold",
     "'self' (default) or 'global' (requires global access)",
   ],
-  feedback: ["which feeds the ranking tie-break", "true = useful, false = not useful"],
+  feedback: ["its age\ndiscount starts over", "true = useful, false = not useful"],
   episode: [
     "Append one dated episodic record (`summary`) to this agent's own space, or to the shared global space when it has global access, with the owner taken from the session",
     "'agent:<name>' is not accepted",

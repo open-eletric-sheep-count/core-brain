@@ -58,6 +58,14 @@ function run(...args) {
   });
 }
 
+// The store is a SQLite database since the JSON files were migrated: what the CLI holds is read back
+// through its own export, never from memories.json.
+function stored() {
+  const dump = join(root, "exports", "check.json");
+  rmSync(dump, { force: true });
+  return run("export", "--file", dump).status === 0 ? readFileSync(dump, "utf8") : "";
+}
+
 try {
   seed();
 
@@ -92,24 +100,24 @@ try {
   );
   r = run("import", "--file", forged);
   check(
-    r.status === 0 && readFileSync(join(root, "global", "memories.json"), "utf8").includes("forged-cli"),
+    r.status === 0 && stored().includes("forged-cli"),
     "import from inside the data root appends the record",
   );
 
   r = run("purge", "--ns", "agent:victim");
   check(
-    r.status === 1 && /private/.test(r.stderr) && existsSync(join(root, "agents", "victim", "memories.json")),
+    r.status === 1 && /private/.test(r.stderr) && stored().includes("CLI SEED victim memory"),
     "purge of a private namespace without --force is refused",
   );
 
   r = run("purge", "--ns", "agent:victim", "--force");
   check(
-    r.status === 0 && !existsSync(join(root, "agents", "victim", "memories.json")),
-    "purge of a private namespace with --force removes memories.json",
+    r.status === 0 && !stored().includes("CLI SEED victim memory"),
+    "purge of a private namespace with --force removes its memories",
   );
 
   r = run("purge", "--ns", "global");
-  check(r.status === 0 && !existsSync(join(root, "global", "memories.json")), "purge of global removes memories.json");
+  check(r.status === 0 && !stored().includes("CLI SEED global memory"), "purge of global removes its memories");
 
   check(run("bogus").status === 2, "unknown action exits 2");
   check(run("export").status === 2, "export without --file exits 2");

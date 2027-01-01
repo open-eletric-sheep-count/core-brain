@@ -322,7 +322,8 @@ Retire a record without deleting it (by 'id' or by 'query') — one of the two i
 - target: which space to retire from — 'self' (default) or 'global' (requires global access).`,
   feedback: `feedback { id, useful }
 
-Record whether a readable record was useful, which feeds the ranking tie-break.
+Record whether a readable record was useful: a useful one counts as just updated, so its age
+discount starts over. No count is kept.
 - id: the record id (required, non-empty).
 - useful: true = useful, false = not useful (required boolean).
 A record outside the spaces this agent may read is refused as not readable.`,
@@ -867,26 +868,6 @@ function recalledRecords(
   return records;
 }
 
-/** Reads a message's text from `content` (string) and/or `parts[].text`. */
-function messageTexts(messages: unknown): string[] {
-  if (!Array.isArray(messages)) return [];
-  const texts: string[] = [];
-  for (const message of messages) {
-    const record = asRecord(message);
-    if (!record) continue;
-    const content = record.content;
-    if (typeof content === "string" && content.trim()) texts.push(content);
-    const parts = record.parts;
-    if (Array.isArray(parts)) {
-      for (const part of parts) {
-        const text = (part as { text?: unknown } | null)?.text;
-        if (typeof text === "string" && text.trim()) texts.push(text);
-      }
-    }
-  }
-  return texts;
-}
-
 /** Composes the injected block: the stable marker plus the recalled records. */
 function composeContextBlock(texts: string[], agentName: string): string {
   // Audit 2026-12-27 (hardening): the block went into the system channel with nothing saying what it is.
@@ -1200,7 +1181,7 @@ export default {
     const storeLearning = async (
       agentName: string,
       text: string,
-      origin: "prompt" | "compaction",
+      origin: "prompt",
     ): Promise<void> => {
       if (!engine) return;
       const existing = await recallTexts(agentName, 100, "self");
@@ -1286,7 +1267,7 @@ export default {
       }
     };
 
-    /** A3 — `compaction`: carry the block + learn from the discarded messages. */
+    /** A3 — `compaction`: carry the block. */
     const onCompaction = async (event: SessionHookEvent): Promise<void> => {
       try {
         const sessionID = event?.sessionID;
@@ -1317,13 +1298,8 @@ export default {
             );
           }
         }
-        if (!engine?.compactionLearnings()) return;
-        const discarded = new Set(messageTexts(event?.messages));
-        for (const messageText of discarded) {
-          for (const learning of extractLearnings(messageText)) {
-            await storeLearning(agentName, learning, "compaction");
-          }
-        }
+        // Nothing is stored from the discarded messages (removed 2027-01-01): copying their sentences by
+        // keyword was measured not working by the USER on 2026-12-25.
         // `event.result` is NEVER written: the host keeps its summary.
       } catch (error) {
         console.error(`${LOG_TAG} compaction hook failed:`, error);

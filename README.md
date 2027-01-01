@@ -327,7 +327,6 @@ a deliberate pen, never the rule.
 | `memoriesPerContext` | `5` | how many memories the automatic block carries per half |
 | `memoryHalfLifeDays` | `30` | a query recall halves a memory's weight for every N days since it last changed or was marked useful (`feedback useful` makes it current again); `0` turns the discount off |
 | `memoryMaxIdleDays` | `180` | a memory nobody changed nor marked useful for N days is retired and moved to the history (checked on `recall`, at most once an hour); `0` keeps every memory |
-| `compactionLearnings` | `false` | whether a compaction stores the learnings it finds in the discarded messages; off unless literally `true` (the carried block is not affected) |
 | `promptLearnings` | `false` | whether the USER's message stores the learnings it finds; off unless literally `true` |
 | `agents[]` | — | one row per agent: `name`, `private`, `hasGlobalAccess`, `inject` |
 

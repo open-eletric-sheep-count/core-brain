@@ -131,7 +131,6 @@ check("a duplicate no longer refuses the pass", typeof reinforcedRun.dreamId ===
 const originalAfter = active().find((r) => r.id === original.id);
 check("the existing memory gained this dream", (originalAfter?.meta?.dreams ?? []).length === 2, JSON.stringify(originalAfter?.meta?.dreams));
 check("its score went up by one", originalAfter?.score === scoreBefore + 1, `${originalAfter?.score} vs ${scoreBefore}`);
-check("its feedback gained a useful mark", (originalAfter?.feedback?.useful ?? 0) >= 1, JSON.stringify(originalAfter?.feedback));
 const lastRecord = readJson(DREAMS).at(-1);
 check("the dream record lists it under reinforced", Array.isArray(lastRecord?.reinforced) && lastRecord.reinforced.includes(original.id), JSON.stringify(lastRecord?.reinforced));
 check("no second copy was created", active().filter((r) => String(r.text).startsWith("The Prisma calculator")).length === 1, "a copy exists");

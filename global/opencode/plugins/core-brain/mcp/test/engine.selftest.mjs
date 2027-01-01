@@ -182,17 +182,13 @@ await scenario("AC5", () =>
 
     const feedback = await engine.invoke("CB_ALPHA", { op: "feedback", id: second.id, useful: true });
     line(
-      feedback.ok === true && feedback.usefulness.useful === 1 && feedback.usefulness.useless === 0,
-      "AC5 feedback records useful=1 on the target record",
+      feedback.ok === true && feedback.id === second.id && !("usefulness" in feedback),
+      "AC5 feedback answers ok and keeps no useful/useless count",
     );
-
-    // The FIRST recall is the decisive one (recall mutates `score`).
-    const ranked = await engine.invoke("CB_ALPHA", { op: "recall", query: "identical ranking text", from: "self" });
+    const marked = readJsonFile(memoriesFile(root, "CB_ALPHA")).find((record) => record.id === second.id);
     line(
-      ranked.results.length >= 2 &&
-        ranked.results[0].id === second.id &&
-        ranked.results.some((hit) => hit.id === first.id),
-      "AC5 the feedbacked record ranks first among identical texts",
+      marked !== undefined && !("feedback" in marked),
+      "AC5 the marked record carries no feedback counter",
     );
 
     // CB_BETA is private: a CB_GAMMA id in that namespace is not readable.

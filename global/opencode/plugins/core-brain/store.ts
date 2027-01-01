@@ -881,15 +881,6 @@ function readMemoryMaxChars(configPath: string | null): number {
 }
 
 /**
- * `compactionLearnings` from the config (USER, 2026-12-25): whether a compaction stores the learnings
- * it finds in the discarded messages. Off unless literally `true` — the USER measured them not
- * working, and the review is pending.
- */
-function readCompactionLearnings(configPath: string | null): boolean {
-  return readConfigDocument(configPath)?.compactionLearnings === true;
-}
-
-/**
  * `promptLearnings` from the config (USER, 2026-12-25): whether the USER's message stores the
  * learnings it finds. Off unless literally `true` — on a clean base it stored a whole conversational
  * message as a memory, which the USER called garbage; the review is pending.
@@ -1331,7 +1322,6 @@ export function createEngine(options: EngineOptions = {}): Engine {
       });
       candidates.sort(
         (a, b) =>
-          (b.entry.record.feedback?.useful ?? 0) - (a.entry.record.feedback?.useful ?? 0) ||
           (Number(b.entry.record.score) || 0) - (Number(a.entry.record.score) || 0) ||
           b.updatedAt - a.updatedAt,
       );
@@ -1344,23 +1334,10 @@ export function createEngine(options: EngineOptions = {}): Engine {
       mode = "hybrid";
       reranked = 0;
     } else {
-      // AC5 (store-side): `feedback` is a STORE ranking signal — the engine
-      // stays pure. Two records with the same text score the same in both legs,
-      // yet a leg still gives the first one a better *rank* (position), so the
-      // fused `rrf` differs; a post-hoc tie-break alone can never reach them.
-      // Feeding the legs a feedback-ordered corpus lets the signal decide that
-      // leg-position tie, and the final order below keeps `rrf` first.
-      const legCorpus = corpus
-        .slice()
-        .sort(
-          (a, b) =>
-            (Number(b.feedback?.useful) || 0) - (Number(a.feedback?.useful) || 0),
-        );
-
       // R9: `searchHybrid` is the ONE ranking implementation (D6/D7).
       const halfLifeDays = readMemoryHalfLifeDays(existsSync(configPath) ? configPath : null);
       const pool = halfLifeDays > 0 ? limit * RECENCY_POOL_FACTOR : limit;
-      const result = await searchHybrid(legCorpus, query, pool, { embedder: active, reranker });
+      const result = await searchHybrid(corpus, query, pool, { embedder: active, reranker });
       const nowMs = Date.now();
       const weighted = (hit: (typeof result.hits)[number]): number =>
         hit.rrf * recencyWeight(hit.record.updatedAt, nowMs, halfLifeDays);
@@ -1369,17 +1346,13 @@ export function createEngine(options: EngineOptions = {}): Engine {
       // reranker's order — that order is the authority and must be preserved
       // exactly (no re-ordering here). The RRF-based final order below applies
       // only when the reranker is OFF (`reranked === 0`, D6/D7).
-      // Final order: `rrf` desc; on an `rrf` tie the feedback signal wins, then
-      // the raw cosine desc, then `id` asc (the engine's own tie-break).
+      // Final order: `rrf` desc, then the raw cosine desc, then `id` asc (the engine's own tie-break).
       const ordered =
         result.reranked > 0
           ? result.hits
           : result.hits.slice().sort((a, b) => {
               const byWeight = weighted(b) - weighted(a);
               if (byWeight !== 0) return byWeight;
-              const feedbackA = Number(a.record.feedback?.useful) || 0;
-              const feedbackB = Number(b.record.feedback?.useful) || 0;
-              if (feedbackA !== feedbackB) return feedbackB - feedbackA;
               const cosineA = a.legs.vector === null ? Number.NEGATIVE_INFINITY : a.legs.vector;
               const cosineB = b.legs.vector === null ? Number.NEGATIVE_INFINITY : b.legs.vector;
               if (cosineA !== cosineB) return cosineB - cosineA;
@@ -1504,21 +1477,13 @@ export function createEngine(options: EngineOptions = {}): Engine {
       );
     }
 
-    // Count the signal. A useful memory is current again (USER, 2026-12-25): its `updatedAt` moves
-    // to now, so the age discount starts over. `score` is left untouched.
-    if (request.useful) record.updatedAt = new Date().toISOString();
-    record.feedback = {
-      useful: (record.feedback?.useful ?? 0) + (request.useful ? 1 : 0),
-      useless: (record.feedback?.useless ?? 0) + (request.useful ? 0 : 1),
-    };
-
+    // A useful memory is current again (USER, 2026-12-25): its `updatedAt` moves to now, so the age
+    // discount starts over. No useful/useless count is kept (USER, 2026-12-31): the SQLite store never
+    // persisted it, and the training reads one labelled line per answer instead.
+    if (!request.useful) return { ok: true, id };
+    record.updatedAt = new Date().toISOString();
     writeFileAtomic(recordsFileFor(root, foundNamespace), foundRecords);
-
-    return {
-      ok: true,
-      id,
-      usefulness: { useful: record.feedback.useful, useless: record.feedback.useless },
-    };
+    return { ok: true, id };
   }
 
   /**
@@ -1763,8 +1728,6 @@ export function createEngine(options: EngineOptions = {}): Engine {
         continue;
       }
       clash.score = (clash.score ?? 0) + 1;
-      const feedback = clash.feedback ?? { useful: 0, useless: 0 };
-      clash.feedback = { useful: (feedback.useful ?? 0) + 1, useless: feedback.useless ?? 0 };
       const dreams = Array.isArray(clash.meta?.dreams) ? (clash.meta?.dreams as unknown[]) : [];
       clash.meta = { ...(clash.meta ?? {}), dreams: [...dreams, { id: dream, at }] };
       clash.updatedAt = at;
@@ -2580,9 +2543,6 @@ export function createEngine(options: EngineOptions = {}): Engine {
       /** Sums the group's counters into `survivor`, retires the rest, returns how many retired. */
       const absorb = (survivor: MemoryRecord, bucket: MemoryRecord[], now: string): number => {
         survivor.score = bucket.reduce((sum, record) => sum + (record.score ?? 0), 0);
-        const useful = bucket.reduce((sum, record) => sum + (record.feedback?.useful ?? 0), 0);
-        const useless = bucket.reduce((sum, record) => sum + (record.feedback?.useless ?? 0), 0);
-        if (useful > 0 || useless > 0) survivor.feedback = { useful, useless };
         let retired = 0;
         for (const record of bucket) {
           if (record === survivor) continue;
@@ -2949,7 +2909,6 @@ export function createEngine(options: EngineOptions = {}): Engine {
     resolvePolicy: requirePolicy,
     policies: () => [...policyByName.values()],
     memoriesPerContext: () => readMemoriesPerContext(existsSync(configPath) ? configPath : null),
-    compactionLearnings: () => readCompactionLearnings(existsSync(configPath) ? configPath : null),
     promptLearnings: () => readPromptLearnings(existsSync(configPath) ? configPath : null),
     memoryTestSet: () => readMemoryTestSet(existsSync(configPath) ? configPath : null),
   };

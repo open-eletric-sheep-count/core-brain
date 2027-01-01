@@ -55,8 +55,6 @@ export interface MemoryRecord {
   score: number;
   /** Soft retire (M8): set when the record is forgotten; empty = active. */
   retiredAt?: string;
-  /** `core_feedback` signal; absent = neutral (useful = useless = 0). */
-  feedback?: { useful: number; useless: number };
 }
 
 /**
@@ -229,7 +227,6 @@ export interface ForgetResult {
 export interface FeedbackResult {
   ok: true;
   id: string;
-  usefulness: { useful: number; useless: number };
 }
 
 /** Per-namespace counts as reported by `status` (spec §3 row 7). */
@@ -446,8 +443,6 @@ export interface Engine {
    * 2026-11-19: one global setting is enough). `0` means no block.
    */
   memoriesPerContext(): number;
-  /** Whether a compaction stores learnings (`compactionLearnings`, off unless `true`). */
-  compactionLearnings(): boolean;
   /** Whether the USER's message stores learnings (`promptLearnings`, off unless `true`). */
   promptLearnings(): boolean;
   /**

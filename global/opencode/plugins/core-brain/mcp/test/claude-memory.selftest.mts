@@ -21,7 +21,6 @@ writeFileSync(join(home, "config.json"), JSON.stringify({
     { name: "DEVELOPER", hasGlobalAccess: true, private: true, inject: true },
   ],
   memoriesPerContext: 5,
-  compactionLearnings: true,
   promptLearnings: true,
 }));
 Object.assign(process.env, {
@@ -74,7 +73,7 @@ test("the session start carries the memory block once; a compaction brings it ba
   assert.match(again.hookSpecificOutput.additionalContext, /release notes in Portuguese/);
 });
 
-test("a durable sentence in a prompt is learned; the transcript before a compaction too", async () => {
+test("a durable sentence in a prompt is learned; the transcript before a compaction stores nothing", async () => {
   await memory.onClaudeMemoryHook({ ...main, hook_event_name: "UserPromptSubmit", prompt: "From now on, always run the linter before every commit." });
   assert.match(await call(main, { op: "recall", query: "linter commit" }), /always run the linter/);
   mkdirSync(join(claude, "projects", "p"), { recursive: true });
@@ -84,7 +83,7 @@ test("a durable sentence in a prompt is learned; the transcript before a compact
     { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Understood." }] } },
   ].map((line) => JSON.stringify(line)).join("\n"));
   assert.deepEqual(await memory.onClaudeMemoryHook({ ...main, hook_event_name: "PreCompact", trigger: "auto", transcript_path: transcript }), {});
-  assert.match(await call(main, { op: "recall", query: "invoices folder synced" }), /never synced to the cloud/);
+  assert.doesNotMatch(await call(main, { op: "recall", query: "invoices folder synced" }), /never synced to the cloud/);
 });
 
 test("the tool is listed with the plugin's own schema, and help needs no caller", async () => {

@@ -514,7 +514,7 @@ const DURABLE_A3 = "convention: always use yarn";
 
 await scenario(
   "A3.a",
-  "compaction carries the block, learns from messages, never writes event.result",
+  "compaction carries the block, stores no memory, never writes event.result",
   async () => {
     const s = session("CBA_INJ3");
     const M = mark("a3-seed");
@@ -551,9 +551,11 @@ await scenario(
     );
     const recalled = await callTool(s, { op: "recall", from: "self" });
     const count = learnedCount(recalled.results, "yarn");
+    // Removed 2027-01-01 (USER: «a compactação realmente não resolve»): the old switch, still `true`
+    // in this suite's config, is ignored.
     assert(
-      count === 1,
-      `expected exactly 1 record learned from the discarded messages, got ${count}: ${textsOf(recalled.results)}`,
+      count === 0,
+      `a compaction must store no memory from the discarded messages, got ${count}: ${textsOf(recalled.results)}`,
     );
   },
 );
@@ -603,7 +605,7 @@ await scenario(
     const s = session("CBA_INJ1");
     const M = mark("a1-nocount");
     const stored = await callTool(s, { op: "store", text: M });
-    // Two usefulness marks take it above every seeded record, so it is inside
+    // A usefulness mark makes it the most recently updated record, so it is inside
     // the injected five whatever order the others are in.
     await callTool(s, { op: "feedback", id: stored.id, useful: true });
     await callTool(s, { op: "feedback", id: stored.id, useful: true });
@@ -645,41 +647,6 @@ await scenario(
       const recalled = await callTool(s, { op: "recall", from: "self" });
       const count = learnedCount(recalled.results, "bun");
       assert(count === 0, `the prompt must learn nothing with the switch off, got ${count}: ${textsOf(recalled.results)}`);
-    } finally {
-      writeFileSync(CONFIG, original);
-    }
-  },
-);
-
-// ===========================================================================
-// A3.d — compactionLearnings off (the default since 2026-12-25): the block is still carried, nothing
-// is learned. USER: the learnings stored by compaction were measured not working; review pending.
-// ===========================================================================
-
-await scenario(
-  "A3.d",
-  "with compactionLearnings absent, compaction carries the block and learns nothing",
-  async () => {
-    const original = readFileSync(CONFIG, "utf8");
-    const withoutKey = JSON.parse(original);
-    delete withoutKey.compactionLearnings;
-    writeFileSync(CONFIG, `${JSON.stringify(withoutKey, null, 2)}\n`);
-    try {
-      const s = session("CBA_INJ3");
-      const M = mark("a3d-seed");
-      await callTool(s, { op: "store", text: M });
-      const messageText = `convention: always use pnpm ${M}`;
-      const event = {
-        sessionID: s,
-        system: [],
-        messages: [{ role: "user", content: messageText, parts: [{ type: "text", text: messageText }] }],
-        result: undefined,
-      };
-      await requireHook("compaction")(event);
-      assert(event.system.length === 1, `the block must still be carried, got ${event.system.length} parts`);
-      const recalled = await callTool(s, { op: "recall", from: "self" });
-      const count = learnedCount(recalled.results, "pnpm");
-      assert(count === 0, `compaction must learn nothing with the switch off, got ${count}: ${textsOf(recalled.results)}`);
     } finally {
       writeFileSync(CONFIG, original);
     }

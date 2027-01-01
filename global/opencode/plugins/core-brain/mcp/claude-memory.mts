@@ -15,8 +15,8 @@
 // Hooks (all optional, each fails open — no answer means Claude Code goes on):
 //   SessionStart, SubagentStart → the memory block, as additionalContext
 //   UserPromptSubmit            → learns from the prompt; a new block only when it changed
-//   PreCompact                  → learns from the transcript about to be discarded (nothing is printed:
-//                                 PreCompact's output would become compaction instructions)
+//   PreCompact                  → nothing is stored and nothing is printed (its output would become
+//                                 compaction instructions)
 //   SessionStart(compact)       → the block again, since the compaction dropped it
 //   PreToolUse(core_memory)     → the caller written into the input
 

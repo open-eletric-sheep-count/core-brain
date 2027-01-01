@@ -78,9 +78,6 @@ check("apply returns ok", applied.ok === true, JSON.stringify(applied));
 check("1 active record of the repeated text remains", active().length === 2, `active=${active().length}`);
 
 const survivor = active().find((record) => record.text.trim().toUpperCase().includes("JARVIS KEY"));
-check("the survivor has the summed feedback",
-  survivor?.feedback?.useful === 2 && survivor?.feedback?.useless === 1,
-  JSON.stringify(survivor?.feedback));
 
 const retired = records().filter((record) => typeof record.retiredAt === "string");
 check("2 retired records", retired.length === 2, `retired=${retired.length}`);

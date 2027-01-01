@@ -157,7 +157,7 @@ test("Memory policy: every key it lacks comes from the template; the user's valu
     assert.equal(policy.labs, true);
     assert.deepEqual(policy.crontab, mine.crontab);
     assert.deepEqual(policy.agents.find((row) => row.name === "MINE"), mine.agents[0]);
-    for (const key of ["memoryHalfLifeDays", "memoryMaxIdleDays", "compactionLearnings", "promptLearnings", "scoreDecay"]) {
+    for (const key of ["memoryHalfLifeDays", "memoryMaxIdleDays", "promptLearnings", "scoreDecay"]) {
       assert.ok(key in policy, `${key} is added`);
     }
     const before = statSync(policyFile).mtimeMs;

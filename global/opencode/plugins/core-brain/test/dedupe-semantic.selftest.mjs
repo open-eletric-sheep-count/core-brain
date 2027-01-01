@@ -115,7 +115,6 @@ check("2 memories stay ACTIVE (the twin was joined, the new one was added)", bet
 check("the existing memory keeps its identity and its own text (the tie keeps the survivor)",
   joined?.id === old.id && joined?.text === OLD, JSON.stringify({ id: joined?.id, text: joined?.text }));
 check("the score is the sum of both", joined?.score === 20, `score=${joined?.score}`);
-check("the feedback is the sum of both", joined?.feedback?.useful === 2, JSON.stringify(joined?.feedback));
 
 const absorbedTwin = betaRecords.find((record) => record.text === TWIN);
 check("the twin retired pointing at the survivor",
@@ -203,9 +202,6 @@ check("2 active records remain", active().length === 2, `active=${active().lengt
 
 const survivor = active().find((record) => record.text.includes("Jarvis voice service"));
 check("the survivor keeps the richest text", survivor?.text === RICH, JSON.stringify(survivor?.text));
-check("the survivor has the summed feedback",
-  survivor?.feedback?.useful === 1 && survivor?.feedback?.useless === 1,
-  JSON.stringify(survivor?.feedback));
 
 const retired = recordsOfAlpha().filter((record) => typeof record.retiredAt === "string");
 check("1 retired record", retired.length === 1, `retired=${retired.length}`);

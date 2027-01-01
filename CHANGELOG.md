@@ -3,6 +3,24 @@
 All notable changes to this repository are documented here.
 Newest on top.
 
+## [Unreleased]
+
+- **A compaction no longer stores memories (2027-01-01).** The compaction hook used to copy, from the
+  messages about to be discarded, every sentence holding a word such as "always", "never" or "rule",
+  and store each one as a memory. The user measured it not working on 2026-12-25 and it had been
+  switched off since; it is now removed. The compaction still carries the memory block. The setting
+  `compactionLearnings` is gone: from the config template, from `GET /memory/settings` and from the
+  engine interface. A `compactionLearnings` key left in an existing `config.json` is ignored.
+  `promptLearnings` (learning from the user's message) is unchanged and stays off by default.
+
+- **`core_memory feedback` keeps no useful/useless count (2026-12-31).** The SQLite store, the default
+  since 2026-11-20, never saved that count: marked useful three times, a memory answered `useful: 1`
+  each time, so the recall tie-breaks that read it never moved. The user decided to remove it: the
+  memory training reads one labelled line per answer instead. `feedback` now answers `{ ok, id }`;
+  `useful: true` still renews the memory's date, `useful: false` changes nothing. The dream and the
+  dedupe no longer add or sum the count. The self-tests ran on the JSON store only, which kept the
+  field — the reason the defect was never seen.
+
 ## [1.3.18] — 2026-12-30
 
 - **The clients' own files are joined, never replaced (2026-12-30).** The USER asked that an install or
@@ -23,6 +41,9 @@ Newest on top.
     service address" (`listenerOwner` tells nobody listening from another user's listener; the password
     still goes only to this user's). `test/clock.test.mts` copies the whole core-brain plugin, so its
     service starts (it lacked `labs.mts` and two checks failed).
+  - `mcp/test/admin-cli.selftest.mjs` reads the store back through the CLI's own `export` instead of the
+    old `memories.json` files, which the SQLite store no longer writes: 3 of its 10 checks had failed since
+    that migration, on every run.
   - The crontab clock test stops its child processes with SIGTERM and lets them leave through
     `process.exit`, instead of SIGKILL: a killed process never writes its coverage, so the plugin those
     children run was measured at 62% when its tests reach 78% (crapper, 2026-12-30).
